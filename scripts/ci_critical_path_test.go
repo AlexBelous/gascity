@@ -19,6 +19,7 @@ type ciCriticalPathWorkflow struct {
 }
 
 type ciCriticalPathJob struct {
+	TimeoutMinutes  string                    `yaml:"timeout-minutes"`
 	Name            string                    `yaml:"name"`
 	If              string                    `yaml:"if"`
 	RunsOn          string                    `yaml:"runs-on"`
@@ -539,6 +540,21 @@ func TestMacRegressionGateCentralizesTierRouting(t *testing.T) {
 	}
 	if preCase := afterDispatch[:caseIdx]; !strings.Contains(preCase, "run_smoke=true") {
 		t.Errorf("gate decision step workflow_dispatch branch does not set run_smoke=true before the case statement (preamble %q) — an unrecognized suite input must still default to the smoke tier", preCase)
+	}
+}
+
+func TestMacQualityPreservesOwnerTimeout(t *testing.T) {
+	wf := readCriticalPathWorkflow(t, "mac-regression.yml")
+	job, ok := wf.Jobs["mac-quality"]
+	if !ok {
+		t.Fatal("mac-quality job is missing")
+	}
+	if job.If != "needs.gate.outputs.run_smoke == 'true'" {
+		t.Fatalf("mac-quality routing = %q, want centralized smoke gate", job.If)
+	}
+	const want = "${{ github.repository_owner_id == '255961667' && 35 || 60 }}"
+	if job.TimeoutMinutes != want {
+		t.Errorf("mac-quality timeout = %q, want %q", job.TimeoutMinutes, want)
 	}
 }
 

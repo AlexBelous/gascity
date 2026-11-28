@@ -554,7 +554,9 @@ func TestMacRegressionTierJobsGateOnCentralizedOutputs(t *testing.T) {
 		wantIf string
 	}{
 		{"mac-quality", "needs.gate.outputs.run_smoke == 'true'"},
-		{"mac-unit", "needs.gate.outputs.run_smoke == 'true'"},
+		{"mac-unit", "needs.gate.outputs.run_smoke == 'true' && github.repository_owner_id == '255961667'"},
+		{"mac-unit-plan", "needs.gate.outputs.run_smoke == 'true' && github.repository_owner_id != '255961667'"},
+		{"mac-unit-fork", "needs.gate.outputs.run_smoke == 'true' && github.repository_owner_id != '255961667' && needs.mac-unit-plan.result == 'success'"},
 		{"mac-cmd-gc-process", "needs.gate.outputs.run_smoke == 'true'"},
 		{"mac-acceptance", "needs.gate.outputs.run_smoke == 'true' && github.repository_owner_id == '255961667'"},
 		{"mac-acceptance-plan", "needs.gate.outputs.run_smoke == 'true' && github.repository_owner_id != '255961667'"},
@@ -569,6 +571,20 @@ func TestMacRegressionTierJobsGateOnCentralizedOutputs(t *testing.T) {
 	fork := wf.Jobs["mac-acceptance-fork"]
 	if !slices.Contains(fork.Needs, "mac-acceptance-plan") || fork.Strategy.Matrix.Expression != "${{ fromJSON(needs.mac-acceptance-plan.outputs.matrix) }}" {
 		t.Errorf("fork matrix must come from the required inventory job: needs=%v matrix=%q", fork.Needs, fork.Strategy.Matrix.Expression)
+	}
+	unitPlan := wf.Jobs["mac-unit-plan"]
+	unitFork := wf.Jobs["mac-unit-fork"]
+	if !slices.Contains(unitFork.Needs, "mac-unit-plan") || unitFork.Strategy.Matrix.Expression != "${{ fromJSON(needs.mac-unit-plan.outputs.matrix) }}" || unitPlan.Outputs["matrix"] != "${{ steps.plan.outputs.matrix }}" {
+		t.Error("fork unit matrix must come from the required catalog job's plan step")
+	}
+	unitProducer := false
+	for _, step := range unitPlan.Steps {
+		if step.ID == "plan" && strings.Contains(step.Run, "go list ./...") && strings.Contains(step.Run, "mac_unit_plan.py") && strings.Contains(step.Run, `echo "matrix=$matrix" >> "$GITHUB_OUTPUT"`) {
+			unitProducer = true
+		}
+	}
+	if !unitProducer {
+		t.Error("fork unit catalog must generate and publish the consumed matrix")
 	}
 	plan, ok := wf.Jobs["mac-acceptance-plan"]
 	if !ok || plan.Outputs["matrix"] != "${{ steps.plan.outputs.matrix }}" {
@@ -804,7 +820,7 @@ func (n *ciCriticalPathNeeds) UnmarshalYAML(node *yaml.Node) error {
 
 func (m *ciCriticalPathJobMatrix) UnmarshalYAML(node *yaml.Node) error {
 	if node.Kind == yaml.ScalarNode {
-		if node.Value != "${{ fromJSON(needs.mac-acceptance-plan.outputs.matrix) }}" {
+		if node.Value != "${{ fromJSON(needs.mac-acceptance-plan.outputs.matrix) }}" && node.Value != "${{ fromJSON(needs.mac-unit-plan.outputs.matrix) }}" {
 			return errors.New("unsupported scalar matrix expression")
 		}
 		m.Expression = node.Value

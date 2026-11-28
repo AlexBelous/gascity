@@ -155,10 +155,10 @@ func (s *windowStore) CompareAndSetMetadataKey(id, key, expected, next string) (
 // ClearBlockerPairIfMatch models an atomic matched release and probes while
 // the cache's local-write window is still registered.
 func (s *windowStore) ClearBlockerPairIfMatch(id string, expected BlockerPairSnapshot) (bool, error) {
-	s.MemStore.mu.Lock()
+	s.mu.Lock()
 	cleared := false
-	for i := range s.MemStore.beads {
-		row := &s.MemStore.beads[i]
+	for i := range s.beads {
+		row := &s.beads[i]
 		if row.ID != id {
 			continue
 		}
@@ -174,7 +174,7 @@ func (s *windowStore) ClearBlockerPairIfMatch(id string, expected BlockerPairSna
 		}
 		break
 	}
-	s.MemStore.mu.Unlock()
+	s.mu.Unlock()
 	s.after()
 	return cleared, nil
 }

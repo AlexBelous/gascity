@@ -2,6 +2,13 @@
 
 set -euo pipefail
 
+shard_trace() {
+  if [[ "${GC_TEST_SHARD_TRACE:-}" == 1 ]]; then
+    printf 'mac-shard %s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" >&2
+  fi
+}
+shard_trace start
+
 if [[ $# -ne 3 ]]; then
   echo "usage: $0 <package> <shard-index> <shard-total>" >&2
   exit 1
@@ -30,6 +37,7 @@ source "$repo_root/scripts/lib/common.sh"
 # shellcheck source=lib/test-slice.sh
 source "$repo_root/scripts/lib/test-slice.sh"
 gc_test_slice_reexec "$repo_root/scripts/test-go-test-shard" "$@"
+shard_trace after-slice-setup
 # shellcheck source=lib/harness-reap.sh
 source "$repo_root/scripts/lib/harness-reap.sh"
 
@@ -65,11 +73,13 @@ trap 'gc_shard_on_quit' QUIT
 
 timeout="${GO_TEST_TIMEOUT:-20m}"
 
+shard_trace before-go-env
 gopath_val="$(go env GOPATH)"
 gocache_val="$(go env GOCACHE)"
 gomodcache_val="$(go env GOMODCACHE)"
 gotmpdir_val="$(go env GOTMPDIR)"
 goroot_val="$(go env GOROOT)"
+shard_trace after-go-env
 
 # Mirror the Makefile's CGO path detection here so tests run via this script
 # see the same system dependency paths as `make`. When invoked from
@@ -78,6 +88,7 @@ goroot_val="$(go env GOROOT)"
 cgo_cppflags="${CGO_CPPFLAGS:-}"
 cgo_ldflags="${CGO_LDFLAGS:-}"
 configure_cgo_platform_paths
+shard_trace after-cgo-setup
 
 extra_env=()
 while IFS='=' read -r name _; do
@@ -219,11 +230,14 @@ else
   # assignment's non-zero status is swallowed by `set -e` (the script dies before
   # the "no tests discovered" branch below), producing an undebuggable empty
   # shard failure. Check the status explicitly and print what go printed.
+  shard_trace before-go-test-list
   if ! list_output="$(run_go_test "${go_test_args[@]}" "$test_pkg" -list '^Test' 2>&1)"; then
+    shard_trace go-test-list-failed
     echo "go test -list failed for ${test_pkg} (build/compile error); output:" >&2
     printf '%s\n' "$list_output" >&2
     exit 1
   fi
+  shard_trace after-go-test-list
   while IFS= read -r line; do
     [[ "$line" == Test* ]] || continue
     tests+=("$line")

@@ -711,17 +711,50 @@ jobs:
           CMD: ${{ matrix.cmd }}
           MODE: ${{ needs.rbe.outputs.mode }}
           LANE: ${{ matrix.lane }}
+          FORK_REPO: ${{ github.repository_owner_id != '255961667' }}
           EVIDENCE_ONLY: ${{ matrix.evidence-only == true }}
         run: |
           set -o pipefail
           read -r -a args <<<"$CMD"
           rc=0
           start=$(date +%s)
+          monitor_pid=
+          stop_monitor() {
+            if [ -n "$monitor_pid" ]; then
+              kill "$monitor_pid" 2>/dev/null || :
+              wait "$monitor_pid" 2>/dev/null || :
+              monitor_pid=
+            fi
+          }
+          if [ "$FORK_REPO" = true ] && [ "$MODE" = local ] && [ "$LANE" = unit ]; then
+            (
+              tick=
+              trap 'if [ -n "$tick" ]; then kill "$tick" 2>/dev/null || :; wait "$tick" 2>/dev/null || :; fi; exit 0' TERM INT
+              while :; do
+                now=$(date +%s)
+                printf 'fork-unit-resource utc=%s elapsed=%ss\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$((now - start))"
+                awk '/^MemAvailable:/ {print "MemAvailable_kB=" $2}' /proc/meminfo 2>/dev/null || :
+                if [ -r /sys/fs/cgroup/memory.events ]; then
+                  awk '$1 == "oom" || $1 == "oom_kill" {print "cgroup_root_" $1 "=" $2}' /sys/fs/cgroup/memory.events || :
+                fi
+                if [ -r /proc/pressure/cpu ]; then
+                  awk '$1 == "some" {for (i = 2; i <= NF; i++) if ($i ~ /^avg10=/) print "cpu_pressure_some_" $i}' /proc/pressure/cpu || :
+                fi
+                df -Pk . 2>/dev/null | awk 'NR == 2 {print "disk_available_kB=" $4}' || :
+                sleep 30 & tick=$!
+                wait "$tick" || break
+                tick=
+              done
+            ) & monitor_pid=$!
+          fi
+          trap stop_monitor EXIT
           bazel "${args[@]}" \
             --profile="$RUNNER_TEMP/bazel-profile.json" \
             --build_event_json_file="$RUNNER_TEMP/bazel-bep.json" \
             --execution_log_compact_file="$RUNNER_TEMP/bazel-exec.log.zst" \
             --experimental_build_event_upload_strategy=local || rc=$?
+          stop_monitor
+          trap - EXIT
           echo "bazel / $LANE: exit $rc, $(( $(date +%s) - start ))s wall, mode $MODE" | tee -a "$GITHUB_STEP_SUMMARY"
           if [ "$rc" -ne 0 ] && [ "$EVIDENCE_ONLY" = true ]; then
             echo "::warning title=$LANE is evidence-only::bazel exited $rc; not gating (integration until G3)"

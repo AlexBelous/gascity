@@ -238,8 +238,7 @@ jobs:
       - gate
     if: needs.gate.outputs.run_smoke == 'true'
     runs-on: ${{ needs.runner-policy.outputs.runner_macos }}
-    # Hosted fork Macs require extra time for setup and cold builds.
-    timeout-minutes: ${{ github.repository_owner_id == '255961667' && 35 || 60 }}
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
         with:
@@ -296,7 +295,7 @@ jobs:
     needs:
       - runner-policy
       - gate
-    if: needs.gate.outputs.run_smoke == 'true'
+    if: needs.gate.outputs.run_smoke == 'true' && github.repository_owner_id == '255961667'
     runs-on: ${{ needs.runner-policy.outputs.runner_macos }}
     # Hosted fork Macs require extra time for setup and cold builds.
     timeout-minutes: ${{ github.repository_owner_id == '255961667' && 35 || 60 }}
@@ -313,6 +312,76 @@ jobs:
           install-claude-cli: "false"
       - name: Run make test-mac
         run: make test-mac
+
+  # Capture one complete Darwin package catalog and isolate the long package.
+  mac-unit-plan:
+    needs: [runner-policy, gate]
+    if: needs.gate.outputs.run_smoke == 'true' && github.repository_owner_id != '255961667'
+    runs-on: ${{ needs.runner-policy.outputs.runner_macos }}
+    timeout-minutes: 60
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      identity: ${{ steps.plan.outputs.identity }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          repository: ${{ inputs.head_repo || github.repository }}
+          ref: ${{ inputs.head_sha || github.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup-gascity-macos
+        with:
+          dolt-version: ${{ env.DOLT_VERSION }}
+          bd-version: ${{ env.BD_VERSION }}
+          install-claude-cli: "false"
+      - name: Capture package catalog
+        id: plan
+        shell: bash
+        run: |
+          set -euo pipefail
+          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s .github/workflows/scripts -p 'test_mac_unit_plan.py'
+          catalog_platform=$(go env GOOS GOARCH CGO_ENABLED | paste -sd : -)
+          run_platform=$(make -s test-acceptance-platform-go | paste -sd : -)
+          [[ -n "$catalog_platform" && "$catalog_platform" == "$run_platform" ]]
+          go list ./... > "$RUNNER_TEMP/mac-unit-packages"
+          matrix=$(python3 .github/workflows/scripts/mac_unit_plan.py "$RUNNER_TEMP/mac-unit-packages")
+          identity=$(bash .github/workflows/scripts/mac_acceptance_identity.sh)
+          [[ -n "$identity" ]]
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          echo "identity=$identity" >> "$GITHUB_OUTPUT"
+
+  mac-unit-fork:
+    name: Mac / make test / ${{ matrix.label }}
+    needs: [runner-policy, gate, mac-unit-plan]
+    if: needs.gate.outputs.run_smoke == 'true' && github.repository_owner_id != '255961667' && needs.mac-unit-plan.result == 'success'
+    runs-on: ${{ needs.runner-policy.outputs.runner_macos }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.mac-unit-plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          repository: ${{ inputs.head_repo || github.repository }}
+          ref: ${{ inputs.head_sha || github.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup-gascity-macos
+        with:
+          dolt-version: ${{ env.DOLT_VERSION }}
+          bd-version: ${{ env.BD_VERSION }}
+          install-claude-cli: "false"
+      - name: Verify catalog identity
+        env:
+          EXPECTED_IDENTITY: ${{ needs.mac-unit-plan.outputs.identity }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ -n "$EXPECTED_IDENTITY" ]]
+          identity=$(bash .github/workflows/scripts/mac_acceptance_identity.sh)
+          [[ -n "$identity" && "$identity" == "$EXPECTED_IDENTITY" ]]
+      - name: Run make test-mac
+        env:
+          MAC_PACKAGES: ${{ matrix.packages }}
+        run: make test-mac "MAC_UNIT_PKGS=$MAC_PACKAGES"
 
   # cmd/gc unit/process tests — sharded 12-way so each shard comfortably fits
   # the per-shard timeout even on slower Mac ARM runners. Mirrors the Linux
@@ -346,6 +415,7 @@ jobs:
       - name: Run cmd/gc process shard
         env:
           GO_TEST_COUNT_INPUT: ${{ inputs.go_test_count || '1' }}
+          GC_TEST_SHARD_TRACE: ${{ github.repository_owner_id != '255961667' && '1' || '' }}
         run: |
           case "$GO_TEST_COUNT_INPUT" in
             [1-9] | 10) ;;
@@ -353,6 +423,7 @@ jobs:
           esac
           timeout=20m
           if [ "$GO_TEST_COUNT_INPUT" != 1 ]; then timeout=80m; fi
+          if [ "$GC_TEST_SHARD_TRACE" = 1 ]; then date -u '+mac-shard %Y-%m-%dT%H:%M:%SZ before-make' || :; fi
           make test-cmd-gc-process-shard CMD_GC_PROCESS_SHARD=${{ matrix.shard }} CMD_GC_PROCESS_TOTAL=12 \
             CMD_GC_PROCESS_COUNT="$GO_TEST_COUNT_INPUT" CMD_GC_PROCESS_TIMEOUT="$timeout"
       - name: Run product metrics testhook profile
@@ -743,6 +814,8 @@ jobs:
       - gate
       - mac-quality
       - mac-unit
+      - mac-unit-plan
+      - mac-unit-fork
       - mac-cmd-gc-process
       - mac-acceptance
       - mac-acceptance-plan
@@ -764,6 +837,8 @@ jobs:
           REASON: ${{ needs.gate.outputs.reason }}
           QUALITY: ${{ needs.mac-quality.result }}
           UNIT: ${{ needs.mac-unit.result }}
+          UNIT_PLAN: ${{ needs.mac-unit-plan.result }}
+          UNIT_FORK: ${{ needs.mac-unit-fork.result }}
           CMD_GC: ${{ needs.mac-cmd-gc-process.result }}
           ACCEPTANCE: ${{ needs.mac-acceptance.result }}
           ACCEPTANCE_PLAN: ${{ needs.mac-acceptance-plan.result }}
@@ -805,11 +880,11 @@ jobs:
           # skipped, cancelled, failure, or no result at all fails the run.
           required=()
           if [[ "${RUN_SMOKE}" == "true" ]]; then
-            required+=("Mac / quality=${QUALITY}" "Mac / make test-mac=${UNIT}" "Mac / cmd-gc process=${CMD_GC}")
+            required+=("Mac / quality=${QUALITY}" "Mac / cmd-gc process=${CMD_GC}")
             if [[ "$REPOSITORY_OWNER_ID" == "255961667" ]]; then
-              required+=("Mac / acceptance (Tier A)=${ACCEPTANCE}")
+              required+=("Mac / make test-mac=${UNIT}" "Mac / acceptance (Tier A)=${ACCEPTANCE}")
             else
-              required+=("Mac / acceptance inventory=${ACCEPTANCE_PLAN}" "Mac / acceptance slices=${ACCEPTANCE_FORK}" "Mac / acceptance contracts=${ACCEPTANCE_CONTRACTS}")
+              required+=("Mac / unit inventory=${UNIT_PLAN}" "Mac / unit packages=${UNIT_FORK}" "Mac / acceptance inventory=${ACCEPTANCE_PLAN}" "Mac / acceptance slices=${ACCEPTANCE_FORK}" "Mac / acceptance contracts=${ACCEPTANCE_CONTRACTS}")
             fi
           fi
           if [[ "${RUN_FULL}" == "true" ]]; then

@@ -218,8 +218,8 @@ func TestMacRegressionSummaryFailsClosed(t *testing.T) {
 			env  map[string]string
 			pass bool
 		}{name: "canonical acceptance " + result, env: run(true, false, false, map[string]string{"ACCEPTANCE": result})})
-		for _, tier := range []string{"ACCEPTANCE_PLAN", "ACCEPTANCE_FORK", "ACCEPTANCE_CONTRACTS"} {
-			fork := map[string]string{"REPOSITORY_OWNER_ID": "1", "ACCEPTANCE_PLAN": "success", "ACCEPTANCE_FORK": "success", "ACCEPTANCE_CONTRACTS": "success"}
+		for _, tier := range []string{"ACCEPTANCE_PLAN", "ACCEPTANCE_FORK", "ACCEPTANCE_CONTRACTS", "UNIT_PLAN", "UNIT_FORK"} {
+			fork := map[string]string{"REPOSITORY_OWNER_ID": "1", "ACCEPTANCE_PLAN": "success", "ACCEPTANCE_FORK": "success", "ACCEPTANCE_CONTRACTS": "success", "UNIT_PLAN": "success", "UNIT_FORK": "success"}
 			fork[tier] = result
 			cases = append(cases, struct {
 				name string
@@ -236,7 +236,7 @@ func TestMacRegressionSummaryFailsClosed(t *testing.T) {
 		pass bool
 	}{
 		name: "fork acceptance all green", pass: true,
-		env: run(true, false, false, map[string]string{"REPOSITORY_OWNER_ID": "1", "ACCEPTANCE_PLAN": "success", "ACCEPTANCE_FORK": "success", "ACCEPTANCE_CONTRACTS": "success"}),
+		env: run(true, false, false, map[string]string{"REPOSITORY_OWNER_ID": "1", "ACCEPTANCE_PLAN": "success", "ACCEPTANCE_FORK": "success", "ACCEPTANCE_CONTRACTS": "success", "UNIT_PLAN": "success", "UNIT_FORK": "success"}),
 	})
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

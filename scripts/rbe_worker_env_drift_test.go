@@ -725,8 +725,18 @@ func TestBazelMultiLaneWorkerEnvPreflight(t *testing.T) {
 					t.Errorf("%s preflight env %s = %q, want %q", id, k, pre.Env[k], v)
 				}
 			}
-			if setup.If != skip {
-				t.Errorf("%s setup-bazel if %q, want %q (no certificate or cache restore for a moved pin)", id, setup.If, skip)
+			wantIf := skip
+			if id == "lane" {
+				wantIf += " || (github.repository_owner_id != '255961667' && needs.rbe.outputs.mode == 'local')"
+				for _, mode := range []string{"local", "cache", "remote", "fork-ro", "fork-rw"} {
+					ctx := map[string]string{"steps.worker-env.outputs.pin-moved": "true", "needs.rbe.outputs.mode": mode, "github.repository_owner_id": "12345"}
+					if got, want := evalGHIf(t, setup.If, ctx), mode == "local"; got != want {
+						t.Errorf("moved pin mode %s setup = %v, want %v", mode, got, want)
+					}
+				}
+			}
+			if setup.If != wantIf {
+				t.Errorf("%s setup-bazel if %q, want %q", id, setup.If, wantIf)
 			}
 			bazelSteps := 0
 			for i, s := range job.Steps {
@@ -737,8 +747,8 @@ func TestBazelMultiLaneWorkerEnvPreflight(t *testing.T) {
 				if i < preAt {
 					t.Errorf("%s step %q runs bazel before the worker-env preflight", id, s.Name)
 				}
-				if s.If != skip {
-					t.Errorf("%s step %q if %q: a moved pin must skip it (%s)", id, s.Name, s.If, skip)
+				if s.If != wantIf {
+					t.Errorf("%s step %q if %q, want %q", id, s.Name, s.If, wantIf)
 				}
 			}
 			if bazelSteps == 0 {

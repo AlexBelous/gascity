@@ -22,10 +22,10 @@ BLACKSMITH_RUNNERS = {
 }
 
 GITHUB_RUNNERS = {
-    "runner_2vcpu": "ubuntu-latest",
-    "runner_8vcpu": "ubuntu-latest",
-    "runner_16vcpu": "ubuntu-latest",
-    "runner_32vcpu": "ubuntu-latest",
+    "runner_2vcpu": "ubuntu-24.04",
+    "runner_8vcpu": "ubuntu-24.04",
+    "runner_16vcpu": "ubuntu-24.04",
+    "runner_32vcpu": "ubuntu-24.04",
     "runner_macos": "macos-15",
     "runner_windows": "windows-latest",
 }
@@ -49,16 +49,18 @@ def select_runners(
     allowlist: set[str],
     *,
     force_blacksmith: bool = False,
+    owner_id: str = "255961667",
 ) -> tuple[bool, str, dict[str, str]]:
     """Return whether to use Blacksmith, the reason, and runner labels.
 
-    Blacksmith for every event and author: Blacksmith donates compute to this
-    OSS repository, and GitHub-hosted jobs queue behind the organisation's
-    concurrent-job cap (fork and push jobs waited p90 4-9 minutes on
-    2026-10-02/03, Blacksmith jobs 7-9 seconds). The arguments stay for the
-    callers and tests; the allowlist no longer selects runners.
+    The canonical repository uses Blacksmith for every event and author.
+    Fork repositories use GitHub-hosted runners, including when a reusable
+    workflow requests Blacksmith: that backend is unavailable in forks.
+    The allowlist no longer selects runners.
     """
     del event_name, author, allowlist, force_blacksmith
+    if owner_id != "255961667":
+        return False, "GitHub-hosted for noncanonical repository", GITHUB_RUNNERS
     return True, "Blacksmith for every event (OSS repository)", BLACKSMITH_RUNNERS
 
 
@@ -96,6 +98,7 @@ def main() -> None:
         author,
         load_allowlist(),
         force_blacksmith=force_blacksmith,
+        owner_id=os.environ.get("GITHUB_REPOSITORY_OWNER_ID", ""),
     )
     append_outputs(use_blacksmith, reason, runners)
     append_summary(use_blacksmith, reason, event_name, author)

@@ -68,8 +68,8 @@
 #     mode local: lanes execute on the runner with no rbe-cache lookups and
 #     no probes. The id, not the name, so an org rename never flips
 #     upstream into fork mode. Every job that runs in mode local runs on
-#     ubuntu-latest there (a fork has no Blacksmith: its jobs would queue
-#     for a day and never start), Blacksmith only in gastownhall;
+#     GitHub-hosted runners there (a fork has no Blacksmith: its jobs would
+#     queue for a day and never start), Blacksmith only in gastownhall;
 #     Fork PRs into gascity are unaffected (their runs have github.repository
 #     gastownhall/gascity), as is a contributor's own --config=fork-cache;
 #   - a fork run mints at most 4 rbe-fork certificates, one per lane:
@@ -471,8 +471,8 @@ jobs:
     # measurements per lane (ga-vnycm2.8, seeded runner cache) took 34-58 s
     # on 2 vCPU, 23-34 s on 4 and 15-19 s on 8. Unit and acceptance are the
     # critical lanes (ga-vnycm2.12). A fork repository's own CI (mode local)
-    # has no Blacksmith: ubuntu-latest.
-    runs-on: ${{ github.repository_owner_id != '255961667' && 'ubuntu-latest' || (matrix.lane == 'unit' || matrix.lane == 'acceptance') && 'blacksmith-8vcpu-ubuntu-2404' || 'blacksmith-4vcpu-ubuntu-2404' }}
+    # has no Blacksmith: Ubuntu 24.04 matches the pinned native toolchain.
+    runs-on: ${{ github.repository_owner_id != '255961667' && 'ubuntu-24.04' || (matrix.lane == 'unit' || matrix.lane == 'acceptance') && 'blacksmith-8vcpu-ubuntu-2404' || 'blacksmith-4vcpu-ubuntu-2404' }}
     timeout-minutes: 90
     permissions:
       contents: read
@@ -542,9 +542,16 @@ jobs:
       # remedy nor leave the PR untested, so the lane falls back to mode
       # cache (the read-only fork cache, executing here) as the rbe job would
       # have chosen with the mint closed.
+      - name: Install native toolchain libraries (fork)
+        if: github.repository_owner_id != '255961667'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libxml2 libicu74
+          ldconfig -p | grep 'libxml2.so.2' >/dev/null
+
       - name: Set up Bazel
         id: bazel
-        if: steps.worker-env.outputs.pin-moved != 'true'
+        if: steps.worker-env.outputs.pin-moved != 'true' || (github.repository_owner_id != '255961667' && needs.rbe.outputs.mode == 'local')
         continue-on-error: ${{ startsWith(needs.rbe.outputs.mode, 'fork-') }}
         uses: ./.github/actions/setup-bazel
         env:
@@ -699,7 +706,7 @@ jobs:
       # values the ci-analytics extractor reads and redacts, never the farm.
       - name: bazel ${{ matrix.cmd }}
         id: test
-        if: steps.worker-env.outputs.pin-moved != 'true'
+        if: steps.worker-env.outputs.pin-moved != 'true' || (github.repository_owner_id != '255961667' && needs.rbe.outputs.mode == 'local')
         env:
           CMD: ${{ matrix.cmd }}
           MODE: ${{ needs.rbe.outputs.mode }}
@@ -721,6 +728,12 @@ jobs:
             exit 0
           fi
           exit "$rc"
+
+      - name: Require local Bazel suite to run
+        if: always() && github.repository_owner_id != '255961667' && needs.rbe.outputs.mode == 'local'
+        env:
+          TEST_OUTCOME: ${{ steps.test.outcome }}
+        run: test "$TEST_OUTCOME" = success
 
       # The split-strict lane's own verdicts, kept apart from its test
       # failures: every shard's test.log ends with a RATCHET and a TESTS line
@@ -1465,7 +1478,7 @@ jobs:
   sync-check:
     name: BUILD files in sync
     needs: rbe
-    runs-on: ${{ github.repository_owner_id == '255961667' && 'blacksmith-2vcpu-ubuntu-2404' || 'ubuntu-latest' }}
+    runs-on: ${{ github.repository_owner_id == '255961667' && 'blacksmith-2vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
     timeout-minutes: 15
     permissions:
       contents: read
@@ -1511,6 +1524,13 @@ jobs:
       # own CI) neither, nor rbe-cache; every other case gets the read-only
       # fork cache instead, with no mint certificate, so BUILD files in sync
       # never needs rbe-fork-mint.
+      - name: Install native toolchain libraries (fork)
+        if: github.repository_owner_id != '255961667'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libxml2 libicu74
+          ldconfig -p | grep 'libxml2.so.2' >/dev/null
+
       - name: Set up Bazel
         uses: ./.github/actions/setup-bazel
         env:
@@ -1540,7 +1560,9 @@ jobs:
   worker-host:
     name: rbe worker host
     needs: rbe
-    runs-on: ${{ github.repository_owner_id == '255961667' && 'blacksmith-2vcpu-ubuntu-2404' || 'ubuntu-latest' }}
+    # The measured manifest requires Ubuntu 24.04 packages (libicu74 and
+    # libxml2); ubuntu-latest may advance to a release without those names.
+    runs-on: ${{ github.repository_owner_id == '255961667' && 'blacksmith-2vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
     timeout-minutes: 25
     permissions:
       contents: read

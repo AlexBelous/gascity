@@ -607,7 +607,7 @@ func TestBazelMultiLaneWorkflowShape(t *testing.T) {
 	// or may (a fork lane's fallback to the read-only cache). A fork
 	// repository's own CI has no Blacksmith: ubuntu-latest
 	// (TestBazelForkRepositoryFromEventContext).
-	if want := "${{ github.repository_owner_id != '" + gastownhallOwnerID + "' && 'ubuntu-latest' || (matrix.lane == 'unit' || matrix.lane == 'acceptance') && 'blacksmith-8vcpu-ubuntu-2404' || 'blacksmith-4vcpu-ubuntu-2404' }}"; lane.RunsOn != want {
+	if want := "${{ github.repository_owner_id != '" + gastownhallOwnerID + "' && 'ubuntu-24.04' || (matrix.lane == 'unit' || matrix.lane == 'acceptance') && 'blacksmith-8vcpu-ubuntu-2404' || 'blacksmith-4vcpu-ubuntu-2404' }}"; lane.RunsOn != want {
 		t.Errorf("lane runs-on = %q, want %q", lane.RunsOn, want)
 	}
 
@@ -1184,7 +1184,7 @@ var forkRepoEventCases = []struct {
 // whatever its owner's name, and gastownhall's own runs stay upstream after
 // an org rename (the owner's id decides). Upstream, every job runs on
 // Blacksmith; in a fork (no Blacksmith), every job that can run in mode
-// local runs on ubuntu-latest, or it would queue for a day and never start.
+// local runs on GitHub-hosted Ubuntu, or it would queue for a day and never start.
 func TestBazelForkRepositoryFromEventContext(t *testing.T) {
 	wf := readMultiLaneWorkflow(t)
 	decide := multiLaneRBEStep(t, wf, "decide")
@@ -1241,8 +1241,12 @@ func TestBazelForkRepositoryFromEventContext(t *testing.T) {
 				if c.upstream && !strings.HasPrefix(got, "blacksmith-") {
 					t.Errorf("%s: job %s (lane %s) runs-on %q, want a Blacksmith label upstream", c.name, id, lane, got)
 				}
-				if !c.upstream && got != "ubuntu-latest" {
-					t.Errorf("%s: job %s (lane %s) runs-on %q in mode %s, want ubuntu-latest (no Blacksmith in a fork)", c.name, id, lane, got, mode)
+				wantForkRunner := "ubuntu-latest"
+				if id == "worker-host" || id == "sync-check" || id == "lane" {
+					wantForkRunner = "ubuntu-24.04"
+				}
+				if !c.upstream && got != wantForkRunner {
+					t.Errorf("%s: job %s (lane %s) runs-on %q in mode %s, want %s (no Blacksmith in a fork)", c.name, id, lane, got, mode, wantForkRunner)
 				}
 			}
 		}
@@ -1716,6 +1720,7 @@ func TestForkRepositoryCINeverReadsRBECache(t *testing.T) {
 			"matrix.lane":                        "unit",
 			"steps.pin.outputs.remote":           pinRemote,
 			"steps.worker-env.outputs.pin-moved": "false",
+			"github.repository_owner_id":         "12345",
 			// Adversarial: as if the first setup-bazel had failed, so the
 			// fork-cache fallback would run if its condition let it.
 			"steps.bazel.outcome":          "failure",
@@ -1837,6 +1842,7 @@ func TestForkRepositoryCINeverReadsRBECache(t *testing.T) {
 // rest is adversarial (the first setup-bazel failed, so a fallback would run
 // if its condition let it).
 var forkLocalCtx = map[string]string{
+	"github.repository_owner_id":         "12345",
 	"needs.rbe.outputs.mode":             "local",
 	"needs.rbe.outputs.tier":             "",
 	"needs.rbe.outputs.rrc":              "off",
@@ -2153,5 +2159,39 @@ func TestBazelSplitStrictLaneGates(t *testing.T) {
 	}
 	if len(alert.Steps) != 1 || !strings.Contains(alert.Steps[0].Run, `endswith("bazel / split-strict")`) {
 		t.Errorf("split-strict-alert must find the lane leg by its job name (bazel / split-strict)")
+	}
+}
+
+func TestMovedPinRunsEveryLocalLane(t *testing.T) {
+	job := readMultiLaneWorkflow(t).Jobs["lane"]
+	var setupIf, testIf string
+	var guard *multiLaneStep
+	for i := range job.Steps {
+		s := &job.Steps[i]
+		if s.ID == "bazel" {
+			setupIf = s.If
+		}
+		if s.ID == "test" {
+			testIf = s.If
+		}
+		if s.Name == "Require local Bazel suite to run" {
+			guard = s
+		}
+	}
+	if setupIf == "" || testIf == "" || guard == nil || !strings.Contains(guard.If, "always()") || guard.Env["TEST_OUTCOME"] != "${{ steps.test.outcome }}" || !strings.Contains(guard.Run, `test "$TEST_OUTCOME" = success`) {
+		t.Fatal("lane must execute and require the local test outcome")
+	}
+	for _, lane := range []string{"unit", "acceptance", "integration-packages", "integration-smoke"} {
+		for _, mode := range []string{"local", "cache", "remote", "fork-ro", "fork-rw"} {
+			ctx := map[string]string{"matrix.lane": lane, "needs.rbe.outputs.mode": mode, "steps.worker-env.outputs.pin-moved": "true", "github.repository_owner_id": "12345"}
+			want := mode == "local"
+			if setup, test := evalGHIf(t, setupIf, ctx), evalGHIf(t, testIf, ctx); setup != want || test != want {
+				t.Errorf("lane %s mode %s: setup=%v test=%v, want %v", lane, mode, setup, test, want)
+			}
+			ctx["github.repository_owner_id"] = gastownhallOwnerID
+			if evalGHIf(t, setupIf, ctx) || evalGHIf(t, testIf, ctx) {
+				t.Errorf("canonical lane %s mode %s must retain moved-pin guard", lane, mode)
+			}
+		}
 	}
 }

@@ -8579,7 +8579,7 @@ case "${1:-}" in
     fi
     : > "$dir/init-done"
     if [ -f "$dir/fresh-probe" ]; then
-      printf '%s\n' '{"database":"dolt","backend":"dolt","dolt_mode":"server","dolt_database":"hq"}' > "${BEADS_DIR:?}/metadata.json"
+      printf '%%s\n' '{"database":"dolt","backend":"dolt","dolt_mode":"server","dolt_database":"hq"}' > "${BEADS_DIR:?}/metadata.json"
     fi
     ;;
   migrate)

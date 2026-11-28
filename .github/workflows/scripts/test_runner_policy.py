@@ -32,6 +32,15 @@ class RunnerPolicyTests(unittest.TestCase):
         self.assertEqual(runners["runner_macos"], "blacksmith-6vcpu-macos-15")
         self.assertEqual(runners["runner_windows"], "blacksmith-4vcpu-windows-2025")
 
+    def test_fork_repository_uses_hosted_runners_even_when_forced(self) -> None:
+        use, _, runners = runner_policy.select_runners(
+            "pull_request", "", set(), force_blacksmith=True, owner_id="12345"
+        )
+        self.assertFalse(use)
+        self.assertEqual(runners["runner_2vcpu"], "ubuntu-24.04")
+        self.assertEqual(runners["runner_macos"], "macos-15")
+        self.assertEqual(runners["runner_windows"], "windows-latest")
+
     def test_push_uses_blacksmith(self) -> None:
         use_blacksmith, reason, runners = runner_policy.select_runners(
             "push",

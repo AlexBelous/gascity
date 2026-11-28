@@ -345,7 +345,8 @@ const (
 	// trigger or permission.
 	// The beads-origin job adds a GitHub-hosted, fail-closed tag-to-commit
 	// check as a dependency of both CI verdicts. No runner-policy or settings change.
-	expectedCIExecutionHash     = "8baf5b4fca9cbb27068f97dbce5fb6177a9e8c8365f8b7232211a0e9fb7554a4"
+	// Owner-aware policy bootstrap keeps Blacksmith upstream, using hosted Ubuntu for fork runs.
+	expectedCIExecutionHash     = "0015f515e43ce150742fa35d3729ed1dc375168f68e4d668bee364a22c4a060f"
 	expectedNightlyTriggersHash = "0a4400a09ac567e90adf8be1232eef1f14e36efd8dba3e143aa6e36f5b7a36f5"
 	// Nightly: reviewed delta Beads v1.3.0-rc.2 -> v1.3.0, then (round3 review,
 	// completeness) one new job, beads-proxied-perf: ubuntu-latest,

@@ -38,7 +38,7 @@ concurrency:
 jobs:
   runner-policy:
     name: Runner policy
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ${{ github.repository_owner_id == '255961667' && 'blacksmith-2vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
     outputs:
       use_blacksmith: ${{ steps.policy.outputs.use_blacksmith }}
       reason: ${{ steps.policy.outputs.reason }}
@@ -189,7 +189,7 @@ jobs:
       - runner-policy
       - gate
     if: needs.gate.outputs.run_shard == 'true'
-    runs-on: ${{ needs.gate.outputs.mode == 'remote' && 'blacksmith-2vcpu-ubuntu-2404' || 'blacksmith-16vcpu-ubuntu-2404' }}
+    runs-on: ${{ github.repository_owner_id != '255961667' && 'ubuntu-24.04' || needs.gate.outputs.mode == 'remote' && 'blacksmith-2vcpu-ubuntu-2404' || 'blacksmith-16vcpu-ubuntu-2404' }}
     timeout-minutes: 45
     permissions:
       contents: read
@@ -216,6 +216,13 @@ jobs:
             : >"$RUNNER_TEMP/worker-env-base.bazel"
           git diff --name-only FETCH_HEAD HEAD >"$RUNNER_TEMP/worker-env-changed"
           tools/rbe/worker-env-drift preflight "$RUNNER_TEMP/worker-env-base.bazel" "$RUNNER_TEMP/worker-env-changed"
+      - name: Install native toolchain libraries (fork)
+        if: github.repository_owner_id != '255961667'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libxml2 libicu74
+          ldconfig -p | grep 'libxml2.so.2' >/dev/null
+
       - name: Set up Bazel
         uses: ./.github/actions/setup-bazel
         env:
@@ -245,7 +252,7 @@ jobs:
       - name: Create Bazel test tmpdir
         run: mkdir -p /tmp/bt
       - name: bazel test (review formulas)
-        if: steps.worker-env.outputs.pin-moved != 'true'
+        if: steps.worker-env.outputs.pin-moved != 'true' || (github.repository_owner_id != '255961667' && needs.gate.outputs.mode == 'local')
         run: |
           bazel test --config=ci --config=integration-review-formulas --keep_going \
             //test/integration:integration_test

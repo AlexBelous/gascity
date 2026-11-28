@@ -772,9 +772,7 @@ func (s *emittingClassStore) CompareAndSetMetadataKey(id, key, expected, next st
 // ClearBlockerPairIfMatch emits only when the paired release landed, for the
 // same reason as CompareAndSetMetadataKey: a refused match changed nothing.
 func (s *emittingClassStore) ClearBlockerPairIfMatch(id string, expected beads.BlockerPairSnapshot) (bool, error) {
-	clearer, ok := s.Store.(interface {
-		ClearBlockerPairIfMatch(string, beads.BlockerPairSnapshot) (bool, error)
-	})
+	clearer, ok := beads.BlockerPairClearerFor(s.Store)
 	if !ok {
 		return false, beads.ErrConditionalWriteUnsupported
 	}

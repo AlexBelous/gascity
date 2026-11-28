@@ -22,6 +22,18 @@ type BlockerPairSnapshot struct {
 	GateID   string
 }
 
+// BlockerPairClearer provides an atomic, snapshot-guarded paired release.
+type BlockerPairClearer interface {
+	ClearBlockerPairIfMatch(id string, expected BlockerPairSnapshot) (bool, error)
+}
+
+// BlockerPairClearerFor checks the supplied store itself. It does not unwrap
+// stores: wrappers must explicitly expose the capability and its safeguards.
+func BlockerPairClearerFor(store Store) (BlockerPairClearer, bool) {
+	clearer, ok := store.(BlockerPairClearer)
+	return clearer, ok
+}
+
 // ClearBlockerPairIfMatch is a storage primitive, not release authorization.
 // Callers must first validate the primary source predicate and then read back
 // the parent. Unsupported stores must not emulate this with two key writes.

@@ -79,7 +79,7 @@ const classLayerMaxDepth = 8
 // layer is a T (As[Store] keeps the handle); then it steps inside. Below the
 // class layers it answers what the capability's XFor helper answers on that
 // store (ConditionalWriterFor, GuardedBatcherFor, GraphApplyFor,
-// MetadataCASWriterFor, AtomicConditionalCloserFor, NamespaceCensusFor,
+// MetadataCASWriterFor, BlockerPairClearerFor, AtomicConditionalCloserFor, NamespaceCensusFor,
 // DepListBatchFor, GraphOnlyReadyFor, AssignmentGuardedUpdaterFor,
 // ReadyBlockedByAbsentFor), or a plain assertion for any other T, including
 // *CachingStore. So for every T, As[T](h) is exactly what the lookup answers
@@ -164,6 +164,8 @@ func resolveCapability[T any](s Store) (T, bool) {
 		*p, ok = GraphApplyFor(s)
 	case *MetadataCASWriter:
 		*p, ok = MetadataCASWriterFor(s)
+	case *BlockerPairClearer:
+		*p, ok = BlockerPairClearerFor(s)
 	case *AtomicConditionalCloser:
 		*p, ok = AtomicConditionalCloserFor(s)
 	case *NamespaceCensus:

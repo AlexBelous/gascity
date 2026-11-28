@@ -1860,3 +1860,71 @@ func TestEmittingClassStoreRemovesEdgesInABatchAndEmitsForEachDependent(t *testi
 		t.Fatalf("the batch appended %+v, want exactly one bead.* event for each of %s and %s", appended, one.ID, two.ID)
 	}
 }
+
+type blockerPairClearerFixture struct {
+	beads.Store
+	cleared  bool
+	err      error
+	id       string
+	expected beads.BlockerPairSnapshot
+}
+
+func (s *blockerPairClearerFixture) ClearBlockerPairIfMatch(id string, expected beads.BlockerPairSnapshot) (bool, error) {
+	s.id, s.expected = id, expected
+	return s.cleared, s.err
+}
+
+func TestEmittingClassStoreClearBlockerPair(t *testing.T) {
+	failure := errors.New("clear failed")
+	for _, tc := range []struct {
+		name    string
+		cleared bool
+		err     error
+		events  int
+	}{
+		{"success", true, nil, 1},
+		{"refused", false, nil, 0},
+		{"failure", false, failure, 0},
+		{"failure after result", true, failure, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cityPath := t.TempDir()
+			base := beads.NewMemStore()
+			row, err := base.Create(beads.Bead{Title: "blocked"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			fixture := &blockerPairClearerFixture{Store: base, cleared: tc.cleared, err: tc.err}
+			store := &emittingClassStore{Store: fixture, cityPath: cityPath}
+			snapshot := beads.BlockerPairSnapshot{Revision: 4, Text: "wait", Typed: "json", Route: "worker", Owner: "owner", GateID: "gate"}
+			got, err := store.ClearBlockerPairIfMatch(row.ID, snapshot)
+			if got != tc.cleared || !errors.Is(err, tc.err) || fixture.id != row.ID || fixture.expected != snapshot {
+				t.Fatalf("clear = (%v, %v), forwarded (%q, %+v)", got, err, fixture.id, fixture.expected)
+			}
+			events := beadEvents(readCityJournal(t, cityPath))
+			if len(events) != tc.events {
+				t.Fatalf("events = %v, want %d", events, tc.events)
+			}
+		})
+	}
+	t.Run("unsupported", func(t *testing.T) {
+		store := &emittingClassStore{Store: beads.NewMemStore(), cityPath: t.TempDir()}
+		if got, err := store.ClearBlockerPairIfMatch("row", beads.BlockerPairSnapshot{}); got || !errors.Is(err, beads.ErrConditionalWriteUnsupported) {
+			t.Fatalf("unsupported = (%v, %v)", got, err)
+		}
+		if events := beadEvents(readCityJournal(t, store.cityPath)); len(events) != 0 {
+			t.Fatalf("unsupported emitted %v", events)
+		}
+	})
+	t.Run("does not unwrap hidden capability", func(t *testing.T) {
+		leaf := &blockerPairClearerFixture{Store: beads.NewMemStore(), cleared: true}
+		hidden := struct{ beads.Store }{Store: leaf}
+		store := &emittingClassStore{Store: hidden, cityPath: t.TempDir()}
+		if got, err := store.ClearBlockerPairIfMatch("row", beads.BlockerPairSnapshot{}); got || !errors.Is(err, beads.ErrConditionalWriteUnsupported) {
+			t.Fatalf("hidden capability = (%v, %v)", got, err)
+		}
+		if leaf.id != "" || len(beadEvents(readCityJournal(t, store.cityPath))) != 0 {
+			t.Fatal("hidden capability was invoked or emitted")
+		}
+	})
+}

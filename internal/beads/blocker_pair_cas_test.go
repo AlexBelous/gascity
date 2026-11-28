@@ -1,12 +1,139 @@
 package beads
 
 import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"maps"
 	"reflect"
 	"testing"
+	"time"
+
+	beadslib "github.com/steveyegge/beads"
 )
 
+// pairReplacementStorage models native direct metadata replacement only for
+// the paired-CAS fixture. The shared lifecycle fake retains merge semantics.
+type pairReplacementStorage struct{ *nativeDoltMemStorage }
+
+func (s *pairReplacementStorage) RunInTransaction(ctx context.Context, message string, fn func(beadslib.Transaction) error) error {
+	return s.nativeDoltMemStorage.RunInTransaction(ctx, message, func(tx beadslib.Transaction) error {
+		return fn(pairReplacementTx{Transaction: tx, storage: s.nativeDoltMemStorage})
+	})
+}
+
+type pairReplacementTx struct {
+	beadslib.Transaction
+	storage *nativeDoltMemStorage
+}
+
+func TestNativeBlockerPairFixtureSeparatesMergeAndReplacement(t *testing.T) {
+	base := newNativeDoltMemStorage()
+	row, err := base.store.Create(Bead{Title: "blocked", Metadata: map[string]string{"keep": "yes", "remove": "old"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if err := base.UpdateIssue(ctx, row.ID, map[string]interface{}{nativeDoltMergeMetadataOp: json.RawMessage(`{"added":"new"}`)}, ""); err != nil {
+		t.Fatal(err)
+	}
+	merged, err := base.store.Get(row.ID)
+	if err != nil || merged.Metadata["keep"] != "yes" || merged.Metadata["remove"] != "old" || merged.Metadata["added"] != "new" {
+		t.Fatalf("merge = %#v, %v", merged.Metadata, err)
+	}
+	storage := &pairReplacementStorage{base}
+	if err := storage.RunInTransaction(ctx, "replacement", func(tx beadslib.Transaction) error {
+		return tx.UpdateIssue(ctx, row.ID, map[string]interface{}{"metadata": json.RawMessage(`{"keep":"yes","added":"new"}`)}, "")
+	}); err != nil {
+		t.Fatal(err)
+	}
+	replaced, err := base.store.Get(row.ID)
+	if err != nil || !maps.Equal(replaced.Metadata, map[string]string{"keep": "yes", "added": "new"}) {
+		t.Fatalf("replacement = %#v, %v", replaced.Metadata, err)
+	}
+}
+
+func TestCachingStoreForwardsAtomicBlockerPair(t *testing.T) {
+	backing := newNativeDoltStoreForTest(&pairReplacementStorage{newNativeDoltMemStorage()})
+	row, err := backing.Create(Bead{Title: "blocked", Metadata: map[string]string{
+		"gc.blocked_on": "wait", "gc.blocker.v2": `{"version":2}`,
+		"gc.routed_to": "worker", "gc.next_owner": "owner", "sibling": "keep",
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	row, err = backing.Get(row.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	notifications := 0
+	cache := NewCachingStoreForTest(backing, func(string, string, json.RawMessage) { notifications++ })
+	if _, err := cache.Get(row.ID); err != nil {
+		t.Fatal(err)
+	}
+	title := "updated elsewhere"
+	if err := backing.Update(row.ID, UpdateOpts{Title: &title}); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := BlockerPairSnapshot{Revision: row.Revision, Text: "wrong", Typed: `{"version":2}`, Route: "worker", Owner: "owner"}
+	if ok, err := cache.ClearBlockerPairIfMatch(row.ID, snapshot); err != nil || ok {
+		t.Fatalf("refused = (%v, %v)", ok, err)
+	}
+	if notifications != 0 {
+		t.Fatalf("refusal emitted %d notifications", notifications)
+	}
+	refreshed, err := cache.Get(row.ID)
+	if err != nil || refreshed.Title != title {
+		t.Fatalf("refusal did not evict stale row: %+v, %v", refreshed, err)
+	}
+	snapshot.Revision = refreshed.Revision
+	snapshot.Text = "wait"
+	if ok, err := cache.ClearBlockerPairIfMatch(row.ID, snapshot); err != nil || !ok {
+		t.Fatalf("clear = (%v, %v)", ok, err)
+	}
+	got, err := cache.Get(row.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := got.Metadata["gc.blocked_on"]; ok {
+		t.Fatalf("text survived: %#v", got.Metadata)
+	}
+	if _, ok := got.Metadata["gc.blocker.v2"]; ok || got.Metadata["sibling"] != "keep" {
+		t.Fatalf("pair/sibling: %#v", got.Metadata)
+	}
+	if notifications != 1 {
+		t.Fatalf("success emitted %d notifications, want 1", notifications)
+	}
+	unsupported := NewCachingStoreForTest(NewMemStore(), nil)
+	if ok, err := unsupported.ClearBlockerPairIfMatch("row", snapshot); ok || !IsConditionalWriteUnsupported(err) {
+		t.Fatalf("unsupported = (%v, %v)", ok, err)
+	}
+}
+
+func (tx pairReplacementTx) UpdateIssue(ctx context.Context, id string, updates map[string]interface{}, actor string) error {
+	if _, direct := updates["metadata"]; !direct || len(updates) != 1 {
+		return tx.Transaction.UpdateIssue(ctx, id, updates, actor)
+	}
+	opts, err := nativeDoltMemUpdateOpts(updates)
+	if err != nil {
+		return err
+	}
+	m := tx.storage.store
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i := range m.beads {
+		if m.beads[i].ID == id {
+			m.beads[i].Metadata = maps.Clone(opts.Metadata)
+			m.beads[i].Revision++
+			m.beads[i].UpdatedAt = time.Now()
+			return nil
+		}
+	}
+	return fmt.Errorf("bead %q: %w", id, ErrNotFound)
+}
+
 func TestNativeBlockerPairCASRequiresExactSnapshot(t *testing.T) {
-	store := newNativeDoltStoreForTest(newNativeDoltMemStorage())
+	store := newNativeDoltStoreForTest(&pairReplacementStorage{newNativeDoltMemStorage()})
 	created, err := store.Create(Bead{Title: "blocked", Metadata: map[string]string{
 		"gc.blocked_on": "wait", "gc.blocker.v2": `{"version":2}`,
 		"gc.routed_to": "deal-executor", "gc.next_owner": "deal-executor",

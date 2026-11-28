@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gastownhall/gascity/internal/pidutil"
 	"github.com/gastownhall/gascity/internal/runtime"
 	"github.com/gastownhall/gascity/internal/runtime/proctable"
 )
@@ -63,6 +64,28 @@ func scanSnapshot(t *testing.T, fn func(), pids ...int) {
 	t.Helper()
 	proctable.SetScanRootForTesting(t, snapshotProcRoot(t, pids...))
 	fn()
+}
+
+// procParent reads the parent and state of a real or snapshotted process.
+func procParent(t *testing.T, root string, pid int) (int, string) {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(root, strconv.Itoa(pid), "stat"))
+	if err != nil {
+		t.Fatalf("read pid %d stat: %v", pid, err)
+	}
+	end := strings.LastIndexByte(string(data), ')')
+	if end < 0 {
+		t.Fatalf("invalid pid %d stat", pid)
+	}
+	fields := strings.Fields(string(data[end+1:]))
+	if len(fields) < 2 {
+		t.Fatalf("short pid %d stat", pid)
+	}
+	parent, err := strconv.Atoi(fields[1])
+	if err != nil {
+		t.Fatalf("pid %d parent: %v", pid, err)
+	}
+	return parent, fields[0]
 }
 
 // orphaningACPCommand wraps the fake ACP agent so that, before it execs, it
@@ -421,6 +444,10 @@ func TestFindRuntimesBySessionIDTracksPerSessionAcrossSessions(t *testing.T) {
 	liveName, deadName := testName()+"-live", testName()+"-dead"
 	liveAgent, liveTool := startOrphaningSession(t, p, liveName, "sid-"+liveName, city)
 	deadAgent, deadTool := startOrphaningSession(t, p, deadName, "sid-"+deadName, city)
+	previousParent, state := procParent(t, "/proc", deadTool)
+	if state == "Z" {
+		t.Fatal("tool already dead before killing agent")
+	}
 
 	p.mu.Lock()
 	deadConn := p.conns[deadName]
@@ -433,12 +460,41 @@ func TestFindRuntimesBySessionIDTracksPerSessionAcrossSessions(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("agent conn did not observe the process exit")
 	}
+	newParent, state := procParent(t, "/proc", deadTool)
+	if state == "Z" || newParent == previousParent {
+		t.Fatalf("tool did not survive and reparent: state=%s parent %d -> %d", state, previousParent, newParent)
+	}
 
 	// The empty-id scan is the orphan sweep's: only reparented roots
 	// (proctable.OrphanCandidate, mc-ygved), so the live agent, still this
 	// test's child, is not in it, and the dead session's escaped tool is.
 	var found []runtime.LiveRuntime
-	scanSnapshot(t, func() { found = findOnly(t, p, "") }, liveAgent, liveTool, deadAgent, deadTool)
+	root := snapshotProcRoot(t, liveAgent, liveTool, deadAgent, deadTool)
+	if !proctable.OrphanCandidate(newParent, pidutil.DetectUserSubreaperPID(os.Getpid())) {
+		// Bazel's Linux process-wrapper is a subreaper. The production orphan
+		// sweep deliberately admits init/systemd only; model init in the
+		// snapshot after proving this live tool was actually reparented.
+		comm, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(newParent), "comm"))
+		if err != nil || !strings.HasPrefix(strings.TrimSpace(string(comm)), "process-wrapper") {
+			t.Fatalf("unexpected reparenting target %d (%q): %v", newParent, comm, err)
+		}
+		statPath := filepath.Join(root, strconv.Itoa(deadTool), "stat")
+		data, err := os.ReadFile(statPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		end := strings.LastIndexByte(string(data), ')')
+		fields := strings.Fields(string(data[end+1:]))
+		if len(fields) < 2 || fields[1] != strconv.Itoa(newParent) {
+			t.Fatalf("tool parent changed during snapshot: %q", data)
+		}
+		fields[1] = "1"
+		if err := os.WriteFile(statPath, []byte(string(data[:end+1])+" "+strings.Join(fields, " ")+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	proctable.SetScanRootForTesting(t, root)
+	found = findOnly(t, p, "")
 	byPID := make(map[int]runtime.LiveRuntime, len(found))
 	for _, r := range found {
 		byPID[r.PID] = r

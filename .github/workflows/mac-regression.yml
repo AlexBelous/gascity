@@ -238,7 +238,8 @@ jobs:
       - gate
     if: needs.gate.outputs.run_smoke == 'true'
     runs-on: ${{ needs.runner-policy.outputs.runner_macos }}
-    timeout-minutes: 35
+    # Hosted fork Macs require extra time for setup and cold builds.
+    timeout-minutes: ${{ github.repository_owner_id == '255961667' && 35 || 60 }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
         with:
@@ -296,7 +297,8 @@ jobs:
       - gate
     if: needs.gate.outputs.run_smoke == 'true'
     runs-on: ${{ needs.runner-policy.outputs.runner_macos }}
-    timeout-minutes: 35
+    # Hosted fork Macs require extra time for setup and cold builds.
+    timeout-minutes: ${{ github.repository_owner_id == '255961667' && 35 || 60 }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
         with:
@@ -322,8 +324,9 @@ jobs:
       - gate
     if: needs.gate.outputs.run_smoke == 'true'
     runs-on: ${{ needs.runner-policy.outputs.runner_macos }}
-    # A soak (go_test_count above 1) runs each shard's tests that many times.
-    timeout-minutes: ${{ (inputs.go_test_count || '1') == '1' && 20 || 90 }}
+    # GitHub-hosted fork Macs need extra time for cold compilation/setup;
+    # the test's own 20m limit stays unchanged. Soaks retain 90m.
+    timeout-minutes: ${{ (inputs.go_test_count || '1') != '1' && 90 || github.repository_owner_id != '255961667' && 45 || 20 }}
     strategy:
       fail-fast: false
       matrix:
@@ -363,7 +366,8 @@ jobs:
       - gate
     if: needs.gate.outputs.run_smoke == 'true'
     runs-on: ${{ needs.runner-policy.outputs.runner_macos }}
-    timeout-minutes: 25
+    # Fork-hosted Macs need setup and teardown headroom around the 20m test.
+    timeout-minutes: ${{ github.repository_owner_id == '255961667' && 25 || 45 }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
         with:

@@ -1757,7 +1757,7 @@ func TestEmittingClassStoreOverClaimsArePinnedPerEngine(t *testing.T) {
 			"StrandsAbsentTargets",
 		},
 		reflect.TypeOf(&beads.SQLiteStore{}): {
-			"ConditionalWritesModeSource", "Count",
+			"ClearBlockerPairIfMatch", "ConditionalWritesModeSource", "Count",
 			// CreatedForm over a SQLite binding returns the bead as it is: the
 			// store round-trips every field, as its absence says. And
 			// AcceptsDanglingDep answers true: SQLite keeps every edge.
@@ -1925,6 +1925,15 @@ func TestEmittingClassStoreClearBlockerPair(t *testing.T) {
 		}
 		if leaf.id != "" || len(beadEvents(readCityJournal(t, store.cityPath))) != 0 {
 			t.Fatal("hidden capability was invoked or emitted")
+		}
+	})
+	t.Run("sqlite unsupported", func(t *testing.T) {
+		store := &emittingClassStore{Store: splittest.NewClassStore(t, config.BeadClassGraph), cityPath: t.TempDir()}
+		if got, err := store.ClearBlockerPairIfMatch("row", beads.BlockerPairSnapshot{}); got || !errors.Is(err, beads.ErrConditionalWriteUnsupported) {
+			t.Fatalf("sqlite unsupported = (%v, %v)", got, err)
+		}
+		if rows := beadEvents(readCityJournal(t, store.cityPath)); len(rows) != 0 {
+			t.Fatalf("unsupported sqlite emitted %v", rows)
 		}
 	})
 }

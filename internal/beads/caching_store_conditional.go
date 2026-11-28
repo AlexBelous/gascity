@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/gastownhall/gascity/internal/beadmeta"
 	"github.com/gastownhall/gascity/internal/rollout/gate"
 )
 
@@ -339,6 +340,37 @@ func (c *CachingStore) CompareAndSetMetadataKey(id, key, expected, next string) 
 	})
 	if err != nil {
 		c.recordProblem("refresh bead after conditional metadata swap", fmt.Errorf("%s: %w", id, err))
+		return true, nil
+	}
+	c.notifyChange(ChangeLocal, "bead.updated", fresh)
+	return true, nil
+}
+
+// ClearBlockerPairIfMatch forwards the atomic release without consulting the
+// cache. Every successful or refused comparison evicts the old snapshot.
+func (c *CachingStore) ClearBlockerPairIfMatch(id string, expected BlockerPairSnapshot) (bool, error) {
+	clearer, ok := BlockerPairClearerFor(c.backing)
+	if !ok {
+		return false, ErrConditionalWriteUnsupported
+	}
+	_, endWrite := c.beginLocalWrite(id)
+	defer endWrite()
+	cleared, err := clearer.ClearBlockerPairIfMatch(id, expected)
+	if err != nil {
+		c.applyConditionalWriteFailure(id, err)
+		return cleared, err
+	}
+	ev := c.evictForConditionalWrite(id)
+	if !cleared {
+		return false, nil
+	}
+	fresh, err := c.refetchAfterConditionalWrite(id, ev, func(b Bead) bool {
+		_, text := b.Metadata[beadmeta.BlockedOnMetadataKey]
+		_, typed := b.Metadata[beadmeta.BlockerV2MetadataKey]
+		return !text && !typed
+	})
+	if err != nil {
+		c.recordProblem("refresh bead after conditional blocker release", fmt.Errorf("%s: %w", id, err))
 		return true, nil
 	}
 	c.notifyChange(ChangeLocal, "bead.updated", fresh)

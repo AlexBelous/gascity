@@ -110,8 +110,17 @@ for _ in 1 2 3; do
 done
 record="ts=$(date +%%s) beads_dir=${BEADS_DIR:-} pwd=$(pwd) argv=$* callers=$callers"
 printf '%%s\n' "$record" >>%s 2>/dev/null || true
-exec %s "$@"
-`, shellQuoteArg(r.logPath), shellQuoteArg(realBD))
+real=%s
+if [ "${1:-} ${2:-}" = "dolt stop" ]; then
+	"$real" "$@"
+	rc=$?
+	if [ "$rc" -eq 0 ]; then
+		printf '%%s\n' "completed_stop beads_dir=${BEADS_DIR:-} pwd=$(pwd)" >>%s
+	fi
+	exit "$rc"
+fi
+exec "$real" "$@"
+`, shellQuoteArg(r.logPath), shellQuoteArg(realBD), shellQuoteArg(r.logPath))
 	if err := os.WriteFile(r.path, []byte(script), 0o755); err != nil { //nolint:gosec // the shim must be executable
 		t.Fatal(err)
 	}
@@ -141,6 +150,55 @@ func (r *scopeRecordingBD) callsUnder(t *testing.T, root string) []string {
 	var hits []string
 	for _, line := range strings.Split(string(data), "\n") {
 		// The callers only explain a call; the scope is what it targeted.
+		target, _, _ := strings.Cut(line, " callers=")
+		if line != "" && strings.Contains(target, root) {
+			hits = append(hits, line)
+		}
+	}
+	return hits
+}
+
+// waitForStopCompletion returns the byte position after a successful stop
+// recorded after start. Calls after that position remain visible to the test.
+func (r *scopeRecordingBD) waitForStopCompletion(t *testing.T, root string, start int, timeout time.Duration) int {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		data, err := os.ReadFile(r.logPath)
+		if err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		if len(data) >= start {
+			pos := start
+			started := false
+			for _, line := range strings.SplitAfter(string(data[start:]), "\n") {
+				pos += len(line)
+				target, _, _ := strings.Cut(line, " callers=")
+				if strings.Contains(target, root) && strings.Contains(target, " argv=dolt stop") {
+					started = true
+				}
+				if started && strings.HasSuffix(line, "\n") && strings.HasPrefix(line, "completed_stop ") && strings.Contains(line, root) {
+					return pos
+				}
+			}
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+	t.Fatalf("no successful bd dolt stop completion for %s within %s", root, timeout)
+	return 0
+}
+
+func (r *scopeRecordingBD) callsUnderAfter(t *testing.T, root string, offset int) []string {
+	t.Helper()
+	data, err := os.ReadFile(r.logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if offset > len(data) {
+		t.Fatal("recording log shrank after stop completion")
+	}
+	var hits []string
+	for _, line := range strings.Split(string(data[offset:]), "\n") {
 		target, _, _ := strings.Cut(line, " callers=")
 		if line != "" && strings.Contains(target, root) {
 			hits = append(hits, line)
@@ -246,14 +304,22 @@ func newQuiescenceCity(t *testing.T) *quiescenceCity {
 func TestProxiedSuspensionIsQuiescenceSuspendedRig(t *testing.T) {
 	q := newQuiescenceCity(t)
 	city, rigDir, rigName, shim := q.city, q.rigDir, q.rigName, q.shim
+	if running := doltProcessesUnder(t, rigDir); len(running) == 0 {
+		t.Fatal("rig pair was not live before suspension")
+	}
+	before, err := os.ReadFile(shim.logPath)
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
 
 	if out, err := city.GC("rig", "suspend", rigName); err != nil {
 		t.Fatalf("gc rig suspend: %v\n%s", err, out)
 	}
-	if leaked := waitForNoDoltProcesses(t, rigDir, suspendDrainWait); len(leaked) > 0 {
+	drainDeadline := time.Now().Add(suspendDrainWait)
+	ack := shim.waitForStopCompletion(t, rigDir, len(before), time.Until(drainDeadline))
+	if leaked := waitForNoDoltProcesses(t, rigDir, time.Until(drainDeadline)); len(leaked) > 0 {
 		t.Fatalf("the suspended rig's pair is still running:\n%s", strings.Join(leaked, "\n"))
 	}
-	shim.reset(t)
 	start := time.Now()
 	// Every city-level order once, so no order's cadence can hide a
 	// visit to the suspended rig behind the window.
@@ -273,7 +339,7 @@ func TestProxiedSuspensionIsQuiescenceSuspendedRig(t *testing.T) {
 	} else {
 		t.Logf("gc touched the running city %d time(s) in the %s window", n, window)
 	}
-	if calls := shim.callsUnder(t, rigDir); len(calls) > 0 {
+	if calls := shim.callsUnderAfter(t, rigDir, ack); len(calls) > 0 {
 		t.Fatalf("gc touched the suspended rig %d time(s) in %s (orders run: %s):\n%s", len(calls), time.Since(start).Round(time.Second), strings.Join(ran, ", "), strings.Join(calls, "\n"))
 	}
 	if started := doltProcessesUnder(t, rigDir); len(started) > 0 {

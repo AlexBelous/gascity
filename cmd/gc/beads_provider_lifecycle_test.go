@@ -6546,7 +6546,9 @@ esac
 	}
 
 	fakeDolt := filepath.Join(binDir, "dolt")
-	if err := os.WriteFile(fakeDolt, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+	// The schema is visible, but its era is unknown: the witness probe must
+	// fail rather than falsely reporting a successful schema_migrations read.
+	if err := os.WriteFile(fakeDolt, []byte("#!/bin/sh\ncase \"$*\" in *'SELECT 1 FROM schema_migrations LIMIT 1'*) exit 1;; esac\nexit 0\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 
@@ -12792,6 +12794,11 @@ YAML
 	echo "unexpected bd command: $*" >&2
 	exit 64
 	;;
+  ready)
+	[ -f "` + bdInitLog + `" ] || { echo "ready before init" >&2; exit 1; }
+	printf '%s\n' "$*" > "` + bdInitLog + `.ready"
+	exit 0
+	;;
   version)
 	echo 'bd version 1.3.0-rc.2 (test)'
 	exit 0
@@ -12824,6 +12831,10 @@ for arg in "$@"; do
   prev="$arg"
 done
 case "$query" in
+  *'COUNT(*) AS cnt FROM information_schema.tables'*)
+    # A fresh database has no bd tables or migration history before init.
+    if [ -f "` + bdInitLog + `" ]; then printf 'cnt\n1\n'; else printf 'cnt\n0\n'; fi
+    ;;
   *'SELECT 1 FROM config LIMIT 1')
     if [ -f "` + bdInitLog + `" ]; then
       exit 0
@@ -12879,6 +12890,12 @@ esac
 	}
 	if args := strings.Fields(string(bdInitData)); len(args) == 0 || args[0] != "init" {
 		t.Fatalf("bd init call = %q, want init invocation before normalization", strings.TrimSpace(string(bdInitData)))
+	}
+	if strings.Contains(string(bdInitData), "--force") {
+		t.Fatalf("verified-empty init unexpectedly forced: %s", bdInitData)
+	}
+	if ready, err := os.ReadFile(bdInitLog + ".ready"); err != nil || !strings.HasPrefix(string(ready), "ready") {
+		t.Fatalf("verified-empty ready = %q, %v", ready, err)
 	}
 
 	metaData, err := os.ReadFile(filepath.Join(rigPath, ".beads", "metadata.json"))

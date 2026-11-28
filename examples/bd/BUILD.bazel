@@ -19,7 +19,10 @@ go_library(
 
 go_test(
     name = "bd_test",
-    srcs = ["fresh_init_test.go", "testenv_import_test.go"],
+    srcs = [
+        "fresh_init_test.go",
+        "testenv_import_test.go",
+    ],
     embed = [":bd"],
     deps = ["//internal/testenv"],
 )

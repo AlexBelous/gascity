@@ -110,14 +110,14 @@ for _ in 1 2 3; do
 	callers="$callers [$(ps -o args= -p "$pid" 2>/dev/null | cut -c1-200)]"
 	pid=$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ')
 done
-record="ts=$(date +%%s) beads_dir=${BEADS_DIR:-} pwd=$(pwd) argv=$* callers=$callers"
+record="ts=$(date +%%s) pid=$$ beads_dir=${BEADS_DIR:-} pwd=$(pwd) argv=$* callers=$callers"
 printf '%%s\n' "$record" >>%s 2>/dev/null || true
 real=%s
 if [ "${1:-} ${2:-}" = "dolt stop" ]; then
 	"$real" "$@"
 	rc=$?
 	if [ "$rc" -eq 0 ]; then
-		printf '%%s\n' "completed_stop beads_dir=${BEADS_DIR:-} pwd=$(pwd)" >>%s
+		printf '%%s\n' "completed_stop pid=$$ beads_dir=${BEADS_DIR:-} pwd=$(pwd)" >>%s
 	fi
 	exit "$rc"
 fi
@@ -130,14 +130,6 @@ exec "$real" "$@"
 }
 
 func shellQuoteArg(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
-
-// reset forgets every call recorded so far.
-func (r *scopeRecordingBD) reset(t *testing.T) {
-	t.Helper()
-	if err := os.Remove(r.logPath); err != nil && !os.IsNotExist(err) {
-		t.Fatal(err)
-	}
-}
 
 // callsUnder returns the recorded calls that targeted a scope under root.
 func (r *scopeRecordingBD) callsUnder(t *testing.T, root string) []string {
@@ -160,6 +152,15 @@ func (r *scopeRecordingBD) callsUnder(t *testing.T, root string) []string {
 	return hits
 }
 
+func recordingPID(line string) string {
+	for _, field := range strings.Fields(line) {
+		if value, ok := strings.CutPrefix(field, "pid="); ok {
+			return value
+		}
+	}
+	return ""
+}
+
 // waitForStopCompletion returns the byte position after a successful stop
 // recorded after start. Calls after that position remain visible to the test.
 func (r *scopeRecordingBD) waitForStopCompletion(t *testing.T, ctx context.Context, watcher *fsnotify.Watcher, root string, start int) int {
@@ -173,14 +174,15 @@ func (r *scopeRecordingBD) waitForStopCompletion(t *testing.T, ctx context.Conte
 		}
 		if len(data) >= start {
 			pos := start
-			started := false
+			started := make(map[string]bool)
 			for _, line := range strings.SplitAfter(string(data[start:]), "\n") {
 				pos += len(line)
 				target, _, _ := strings.Cut(line, " callers=")
-				if strings.Contains(target, root) && strings.Contains(target, " argv=dolt stop") {
-					started = true
+				pid := recordingPID(target)
+				if pid != "" && strings.HasSuffix(line, "\n") && strings.Contains(target, root) && strings.Contains(target, " argv=dolt stop") {
+					started[pid] = true
 				}
-				if started && strings.HasSuffix(line, "\n") && strings.HasPrefix(line, "completed_stop ") && strings.Contains(line, root) {
+				if pid != "" && started[pid] && strings.HasSuffix(line, "\n") && strings.HasPrefix(line, "completed_stop ") && strings.Contains(line, root) {
 					return pos
 				}
 			}
@@ -218,6 +220,80 @@ func (r *scopeRecordingBD) callsUnderAfter(t *testing.T, root string, offset int
 		}
 	}
 	return hits
+}
+
+// invocationsUnderAfter excludes completion records, which are not bd calls;
+// every invocation, including a new dolt stop, remains visible.
+func (r *scopeRecordingBD) invocationsUnderAfter(t *testing.T, root string, offset int) []string {
+	t.Helper()
+	var calls []string
+	for _, line := range r.callsUnderAfter(t, root, offset) {
+		if !strings.HasPrefix(line, "completed_stop ") {
+			calls = append(calls, line)
+		}
+	}
+	return calls
+}
+
+func TestSuspendedCityStopCompletionBoundary(t *testing.T) {
+	dir := t.TempDir()
+	r := &scopeRecordingBD{logPath: filepath.Join(dir, "calls.log")}
+	watcher, err := fsnotify.NewWatcher()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = watcher.Close() }()
+	if err := watcher.Add(dir); err != nil {
+		t.Fatal(err)
+	}
+	// A completion written after the old reset was counted as a call.
+	oldMarker := "completed_stop pid=3 beads_dir=/city/.beads pwd=/city\n"
+	if err := os.WriteFile(r.logPath, []byte(oldMarker), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.callsUnder(t, "/city")) != 1 {
+		t.Fatal("old reset-based check did not reproduce the marker-only failure")
+	}
+	log := "ts=1 pid=1 beads_dir=/city/.beads pwd=/city argv=dolt stop callers=\n" +
+		"ts=1 pid=2 beads_dir=/rig/.beads pwd=/rig argv=dolt stop callers=\n" +
+		"completed_stop pid=99 beads_dir=/city/.beads pwd=/city\n" +
+		"completed_stop pid=1 beads_dir=/city/.beads pwd=/city\n" +
+		"completed_stop pid=2 beads_dir=/rig/.beads pwd=/rig\n" + oldMarker
+	if err := os.WriteFile(r.logPath, []byte(log), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	cityAck := r.waitForStopCompletion(t, ctx, watcher, "/city", 0)
+	rigAck := r.waitForStopCompletion(t, ctx, watcher, "/rig", 0)
+	cityCompletion := "completed_stop pid=1 beads_dir=/city/.beads pwd=/city\n"
+	if want := strings.Index(log, cityCompletion) + len(cityCompletion); cityAck != want {
+		t.Fatalf("city acknowledgement = %d, want matched stop completion at %d", cityAck, want)
+	}
+	if got := r.invocationsUnderAfter(t, "/city", cityAck); len(got) != 0 {
+		t.Fatalf("completion records counted as calls: %v", got)
+	}
+	if got := r.invocationsUnderAfter(t, "/rig", rigAck); len(got) != 0 {
+		t.Fatalf("unexpected rig calls: %v", got)
+	}
+	f, err := os.OpenFile(r.logPath, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString("ts=2 pid=4 beads_dir=/city/.beads pwd=/city argv=dolt stop callers=\n" +
+		"ts=2 pid=5 beads_dir=/rig/.beads pwd=/rig argv=dolt stop callers=\n"); err != nil {
+		_ = f.Close()
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.invocationsUnderAfter(t, "/city", cityAck); len(got) != 1 || !strings.Contains(got[0], "argv=dolt stop") {
+		t.Fatalf("genuine late stop was not retained: %v", got)
+	}
+	if got := r.invocationsUnderAfter(t, "/rig", rigAck); len(got) != 1 || !strings.Contains(got[0], "argv=dolt stop") {
+		t.Fatalf("genuine late rig stop was not retained: %v", got)
+	}
 }
 
 // runEveryCityOrder runs each city-level order once with `gc order run`, all
@@ -380,24 +456,47 @@ func TestProxiedSuspensionIsQuiescenceSuspendedCity(t *testing.T) {
 	q := newQuiescenceCity(t)
 	city, rigDir, shim := q.city, q.rigDir, q.shim
 	cityRoot := city.Dir
+	for _, root := range []string{cityRoot, rigDir} {
+		if len(doltProcessesUnder(t, root)) == 0 {
+			t.Fatalf("pair under %s was not live before suspension", root)
+		}
+	}
+	watcher, err := fsnotify.NewWatcher()
+	if err != nil {
+		t.Fatalf("create stop completion watcher: %v", err)
+	}
+	defer func() { _ = watcher.Close() }()
+	if err := watcher.Add(filepath.Dir(shim.logPath)); err != nil {
+		t.Fatalf("watch stop completion: %v", err)
+	}
+	before, err := os.ReadFile(shim.logPath)
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
 
 	if out, err := city.GC("suspend"); err != nil {
 		t.Fatalf("gc suspend: %v\n%s", err, out)
 	}
 	// The controller stops the city's sessions first and only then the
 	// pairs, so this waits for the whole drain.
+	drainDeadline := time.Now().Add(suspendDrainWait)
+	drainCtx, cancel := context.WithDeadline(context.Background(), drainDeadline)
+	defer cancel()
+	acks := make(map[string]int)
 	for _, root := range []string{cityRoot, rigDir} {
-		if leaked := waitForNoDoltProcesses(t, root, suspendDrainWait); len(leaked) > 0 {
+		acks[root] = shim.waitForStopCompletion(t, drainCtx, watcher, root, len(before))
+	}
+	for _, root := range []string{cityRoot, rigDir} {
+		if leaked := waitForNoDoltProcesses(t, root, time.Until(drainDeadline)); len(leaked) > 0 {
 			sessions, _ := city.GC("session", "list")
 			t.Fatalf("a suspended city's pair under %s is still running:\n%s\nsessions:\n%s", root, strings.Join(leaked, "\n"), sessions)
 		}
 	}
-	shim.reset(t)
 	window := quiescenceWindow()
 	t.Logf("quiescence window %s (backstop speedup %d)", window, backstopSpeedup())
 	time.Sleep(window)
 	for _, root := range []string{cityRoot, rigDir} {
-		if calls := shim.callsUnder(t, root); len(calls) > 0 {
+		if calls := shim.invocationsUnderAfter(t, root, acks[root]); len(calls) > 0 {
 			t.Errorf("gc touched %s %d time(s) in %s while the city was suspended:\n%s", root, len(calls), window, strings.Join(calls, "\n"))
 		}
 		if started := doltProcessesUnder(t, root); len(started) > 0 {

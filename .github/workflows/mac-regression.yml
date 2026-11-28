@@ -282,7 +282,11 @@ jobs:
         env:
           GOLANGCI_LINT_CACHE: ${{ github.workspace }}/.cache/golangci-lint
           LINT_FLAGS: ${{ github.repository_owner_id != '255961667' && '--verbose' || '' }}
-        run: make lint-golangci
+          MAC_PROCESS_DIAGNOSTICS: ${{ github.repository_owner_id != '255961667' && '1' || '' }}
+        run: |
+          source .github/workflows/scripts/mac_process_sampler.sh
+          mac_process_sampler_start
+          make lint-golangci
       - name: Format
         run: make fmt-check
       - name: Vet
@@ -417,6 +421,7 @@ jobs:
         env:
           GO_TEST_COUNT_INPUT: ${{ inputs.go_test_count || '1' }}
           GC_TEST_SHARD_TRACE: ${{ github.repository_owner_id != '255961667' && '1' || '' }}
+          MAC_PROCESS_DIAGNOSTICS: ${{ github.repository_owner_id != '255961667' && '1' || '' }}
         run: |
           case "$GO_TEST_COUNT_INPUT" in
             [1-9] | 10) ;;
@@ -425,6 +430,8 @@ jobs:
           timeout=20m
           if [ "$GO_TEST_COUNT_INPUT" != 1 ]; then timeout=80m; fi
           if [ "$GC_TEST_SHARD_TRACE" = 1 ]; then date -u '+mac-shard %Y-%m-%dT%H:%M:%SZ before-make' || :; fi
+          source .github/workflows/scripts/mac_process_sampler.sh
+          mac_process_sampler_start
           make test-cmd-gc-process-shard CMD_GC_PROCESS_SHARD=${{ matrix.shard }} CMD_GC_PROCESS_TOTAL=12 \
             CMD_GC_PROCESS_COUNT="$GO_TEST_COUNT_INPUT" CMD_GC_PROCESS_TIMEOUT="$timeout"
       - name: Run product metrics testhook profile

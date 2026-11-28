@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 )
 
@@ -149,6 +150,33 @@ func (s *windowStore) CompareAndSetMetadataKey(id, key, expected, next string) (
 	swapped, err := s.MemStore.CompareAndSetMetadataKey(id, key, expected, next)
 	s.after()
 	return swapped, err
+}
+
+// ClearBlockerPairIfMatch models an atomic matched release and probes while
+// the cache's local-write window is still registered.
+func (s *windowStore) ClearBlockerPairIfMatch(id string, expected BlockerPairSnapshot) (bool, error) {
+	s.MemStore.mu.Lock()
+	cleared := false
+	for i := range s.MemStore.beads {
+		row := &s.MemStore.beads[i]
+		if row.ID != id {
+			continue
+		}
+		if row.Revision == expected.Revision && row.Status != "closed" && row.Assignee == "" &&
+			!slices.Contains(row.Labels, "hold:mayor") && !slices.Contains(row.Labels, "hold:external") &&
+			row.Metadata["gc.blocked_on"] == expected.Text && row.Metadata["gc.blocker.v2"] == expected.Typed &&
+			row.Metadata["gc.routed_to"] == expected.Route && row.Metadata["gc.next_owner"] == expected.Owner &&
+			row.Metadata["workflow.gate_id"] == expected.GateID {
+			delete(row.Metadata, "gc.blocked_on")
+			delete(row.Metadata, "gc.blocker.v2")
+			row.Revision++
+			cleared = true
+		}
+		break
+	}
+	s.MemStore.mu.Unlock()
+	s.after()
+	return cleared, nil
 }
 
 func (s *windowStore) ReleaseIfCurrent(id, expectedAssignee string) (bool, error) {
@@ -342,6 +370,20 @@ func TestCachingStoreYieldCoversEveryWriteFromStartToAbsorb(t *testing.T) {
 			_, err := cache.CompareAndSetMetadataKey(s.id, "k", "", "v")
 			return err
 		}},
+		{name: "ClearBlockerPairIfMatch", setup: func(t *testing.T, cache *CachingStore, s windowSeed) {
+			if err := cache.SetMetadataBatch(s.id, map[string]string{"gc.blocked_on": "wait", "gc.blocker.v2": "typed", "gc.routed_to": "worker", "gc.next_owner": "owner"}); err != nil {
+				t.Fatal(err)
+			}
+		}, write: func(cache *CachingStore, s windowSeed) error {
+			cleared, err := cache.ClearBlockerPairIfMatch(s.id, BlockerPairSnapshot{Revision: s.revision, Text: "wait", Typed: "typed", Route: "worker", Owner: "owner"})
+			if err != nil {
+				return err
+			}
+			if !cleared {
+				return errors.New("paired clear did not land")
+			}
+			return nil
+		}},
 		{name: "ReleaseIfCurrent", setup: assign, write: func(cache *CachingStore, s windowSeed) error {
 			_, err := cache.ReleaseIfCurrent(s.id, worker)
 			return err
@@ -452,7 +494,7 @@ func TestCachingStoreYieldWindowTableCoversTheCensus(t *testing.T) {
 	for _, name := range []string{
 		"Create", "CreateWithStorage", "Update", "Close", "Reopen", "CloseAll", "SetMetadata",
 		"SetMetadataBatch", "DepAdd", "DepRemove", "Delete", "DeleteBatch", "DeleteIfMatch", "Tx",
-		"UpdateIfMatch", "CloseIfMatch", "CompareAndSetMetadataKey", "ReleaseIfCurrent",
+		"UpdateIfMatch", "CloseIfMatch", "CompareAndSetMetadataKey", "ClearBlockerPairIfMatch", "ReleaseIfCurrent",
 		"TransferIfCurrent", "Claim", "UpdateIfAssignment",
 	} {
 		covered["CachingStore."+name] = true

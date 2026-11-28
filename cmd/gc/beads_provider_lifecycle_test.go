@@ -6625,8 +6625,10 @@ esac
 	if parts[4] != filepath.Join(rigDir, ".beads") {
 		t.Fatalf("list.env BEADS_DIR = %q, want %q", parts[4], filepath.Join(rigDir, ".beads"))
 	}
-	if parts[5] != "" || parts[6] != "" {
-		t.Fatalf("list.env leaked init-only migration flags: shared=%q allow_remote_migrate=%q", parts[5], parts[6])
+	// GC-owned scopes explicitly pin bd's user-level shared-server switch
+	// off; this is not authority to migrate a remote database.
+	if parts[5] != "0" || parts[6] != "" {
+		t.Fatalf("list.env shared-server opt-out / migration authority = %q / %q, want 0 / empty", parts[5], parts[6])
 	}
 }
 

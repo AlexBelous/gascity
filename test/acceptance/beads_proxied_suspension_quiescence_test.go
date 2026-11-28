@@ -9,6 +9,7 @@
 package acceptance_test
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -17,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/fsnotify/fsnotify"
 	"github.com/gastownhall/gascity/internal/clock"
 	helpers "github.com/gastownhall/gascity/test/acceptance/helpers"
 )
@@ -160,10 +162,11 @@ func (r *scopeRecordingBD) callsUnder(t *testing.T, root string) []string {
 
 // waitForStopCompletion returns the byte position after a successful stop
 // recorded after start. Calls after that position remain visible to the test.
-func (r *scopeRecordingBD) waitForStopCompletion(t *testing.T, root string, start int, timeout time.Duration) int {
+func (r *scopeRecordingBD) waitForStopCompletion(t *testing.T, ctx context.Context, watcher *fsnotify.Watcher, root string, start int) int {
 	t.Helper()
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
+	for {
+		// Reread before waiting, including the first pass after the subscription:
+		// a completed stop cannot be lost between the trigger and this check.
 		data, err := os.ReadFile(r.logPath)
 		if err != nil && !os.IsNotExist(err) {
 			t.Fatal(err)
@@ -182,10 +185,20 @@ func (r *scopeRecordingBD) waitForStopCompletion(t *testing.T, root string, star
 				}
 			}
 		}
-		time.Sleep(250 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			t.Fatalf("no successful bd dolt stop completion for %s: %v", root, ctx.Err())
+		case _, ok := <-watcher.Events:
+			if !ok {
+				t.Fatal("stop completion watcher closed")
+			}
+		case err, ok := <-watcher.Errors:
+			if !ok {
+				t.Fatal("stop completion watcher error channel closed")
+			}
+			t.Fatalf("stop completion watcher: %v", err)
+		}
 	}
-	t.Fatalf("no successful bd dolt stop completion for %s within %s", root, timeout)
-	return 0
 }
 
 func (r *scopeRecordingBD) callsUnderAfter(t *testing.T, root string, offset int) []string {
@@ -307,6 +320,14 @@ func TestProxiedSuspensionIsQuiescenceSuspendedRig(t *testing.T) {
 	if running := doltProcessesUnder(t, rigDir); len(running) == 0 {
 		t.Fatal("rig pair was not live before suspension")
 	}
+	watcher, err := fsnotify.NewWatcher()
+	if err != nil {
+		t.Fatalf("create stop completion watcher: %v", err)
+	}
+	defer func() { _ = watcher.Close() }()
+	if err := watcher.Add(filepath.Dir(shim.logPath)); err != nil {
+		t.Fatalf("watch stop completion: %v", err)
+	}
 	before, err := os.ReadFile(shim.logPath)
 	if err != nil && !os.IsNotExist(err) {
 		t.Fatal(err)
@@ -316,7 +337,9 @@ func TestProxiedSuspensionIsQuiescenceSuspendedRig(t *testing.T) {
 		t.Fatalf("gc rig suspend: %v\n%s", err, out)
 	}
 	drainDeadline := time.Now().Add(suspendDrainWait)
-	ack := shim.waitForStopCompletion(t, rigDir, len(before), time.Until(drainDeadline))
+	drainCtx, cancel := context.WithDeadline(context.Background(), drainDeadline)
+	defer cancel()
+	ack := shim.waitForStopCompletion(t, drainCtx, watcher, rigDir, len(before))
 	if leaked := waitForNoDoltProcesses(t, rigDir, time.Until(drainDeadline)); len(leaked) > 0 {
 		t.Fatalf("the suspended rig's pair is still running:\n%s", strings.Join(leaked, "\n"))
 	}

@@ -41,7 +41,8 @@ run_bd_init_pinned_over_verified_empty "$WORK" gc testdb localhost
 			capture := filepath.Join(t.TempDir(), "calls")
 			cmd := exec.Command("bash", "-c", program)
 			env := slices.DeleteFunc(os.Environ(), func(v string) bool { return strings.HasPrefix(v, "BD_ALLOW_REMOTE_MIGRATE=") })
-			cmd.Env = append(env, "WORK="+dir, "CAPTURE="+capture, "FAIL="+map[bool]string{false: "false", true: "true"}[fail])
+			env = append(env, "WORK="+dir, "CAPTURE="+capture, "FAIL="+map[bool]string{false: "false", true: "true"}[fail])
+			cmd.Env = env
 			out, runErr := cmd.CombinedOutput()
 			if (runErr != nil) != fail {
 				t.Fatalf("unexpected result: %v: %s", runErr, out)

@@ -2,6 +2,7 @@ package scripts_test
 
 import (
 	"encoding/json"
+	"errors"
 	"maps"
 	"os"
 	"path/filepath"
@@ -34,9 +35,10 @@ type ciCriticalPathJobStrategy struct {
 }
 
 type ciCriticalPathJobMatrix struct {
-	Include []ciCriticalPathMatrixEntry `yaml:"include"`
-	Shard   []int                       `yaml:"shard"`
-	Keys    []string                    `yaml:"-"`
+	Expression string                      `yaml:"-"`
+	Include    []ciCriticalPathMatrixEntry `yaml:"include"`
+	Shard      []int                       `yaml:"shard"`
+	Keys       []string                    `yaml:"-"`
 }
 
 type ciCriticalPathMatrixEntry struct {
@@ -554,12 +556,32 @@ func TestMacRegressionTierJobsGateOnCentralizedOutputs(t *testing.T) {
 		{"mac-quality", "needs.gate.outputs.run_smoke == 'true'"},
 		{"mac-unit", "needs.gate.outputs.run_smoke == 'true'"},
 		{"mac-cmd-gc-process", "needs.gate.outputs.run_smoke == 'true'"},
-		{"mac-acceptance", "needs.gate.outputs.run_smoke == 'true'"},
+		{"mac-acceptance", "needs.gate.outputs.run_smoke == 'true' && github.repository_owner_id == '255961667'"},
+		{"mac-acceptance-plan", "needs.gate.outputs.run_smoke == 'true' && github.repository_owner_id != '255961667'"},
+		{"mac-acceptance-fork", "needs.gate.outputs.run_smoke == 'true' && github.repository_owner_id != '255961667' && needs.mac-acceptance-plan.result == 'success'"},
+		{"mac-acceptance-contracts", "needs.gate.outputs.run_smoke == 'true' && github.repository_owner_id != '255961667'"},
 		{"mac-cover", "needs.gate.outputs.run_full == 'true'"},
 		{"mac-integration-packages", "needs.gate.outputs.run_full == 'true'"},
 		{"mac-integration-bdstore", "needs.gate.outputs.run_full == 'true'"},
 		{"mac-integration-rest", "needs.gate.outputs.run_full == 'true'"},
 		{"mac-integration-review-formulas", "needs.gate.outputs.run_review_formulas == 'true'"},
+	}
+	fork := wf.Jobs["mac-acceptance-fork"]
+	if !slices.Contains(fork.Needs, "mac-acceptance-plan") || fork.Strategy.Matrix.Expression != "${{ fromJSON(needs.mac-acceptance-plan.outputs.matrix) }}" {
+		t.Errorf("fork matrix must come from the required inventory job: needs=%v matrix=%q", fork.Needs, fork.Strategy.Matrix.Expression)
+	}
+	plan, ok := wf.Jobs["mac-acceptance-plan"]
+	if !ok || plan.Outputs["matrix"] != "${{ steps.plan.outputs.matrix }}" {
+		t.Fatalf("inventory output must expose plan step matrix: %+v", plan.Outputs)
+	}
+	producer := false
+	for _, step := range plan.Steps {
+		if step.ID == "plan" && strings.Contains(step.Run, "mac_acceptance_plan.py") && strings.Contains(step.Run, `echo "matrix=$matrix" >> "$GITHUB_OUTPUT"`) {
+			producer = true
+		}
+	}
+	if !producer {
+		t.Error("inventory plan must generate and publish the consumed matrix")
 	}
 	for _, tt := range tests {
 		t.Run(tt.job, func(t *testing.T) {
@@ -781,6 +803,13 @@ func (n *ciCriticalPathNeeds) UnmarshalYAML(node *yaml.Node) error {
 }
 
 func (m *ciCriticalPathJobMatrix) UnmarshalYAML(node *yaml.Node) error {
+	if node.Kind == yaml.ScalarNode {
+		if node.Value != "${{ fromJSON(needs.mac-acceptance-plan.outputs.matrix) }}" {
+			return errors.New("unsupported scalar matrix expression")
+		}
+		m.Expression = node.Value
+		return nil
+	}
 	type plainMatrix ciCriticalPathJobMatrix
 	var decoded plainMatrix
 	if err := node.Decode(&decoded); err != nil {
@@ -791,6 +820,23 @@ func (m *ciCriticalPathJobMatrix) UnmarshalYAML(node *yaml.Node) error {
 		m.Keys = append(m.Keys, node.Content[i].Value)
 	}
 	return nil
+}
+
+func TestMacAcceptanceMatrixDecodesDynamicAndStatic(t *testing.T) {
+	var dynamic ciCriticalPathJobMatrix
+	if err := yaml.Unmarshal([]byte(`"${{ fromJSON(needs.mac-acceptance-plan.outputs.matrix) }}"`), &dynamic); err != nil || dynamic.Expression != "${{ fromJSON(needs.mac-acceptance-plan.outputs.matrix) }}" {
+		t.Fatalf("dynamic matrix decode: %+v, %v", dynamic, err)
+	}
+	for _, scalar := range []string{`"arbitrary"`, `"${{ fromJSON(needs.mac-acceptance-plan.outputs.matrix) }"`, `"${{ fromJSON(needs.other.outputs.matrix) }}"`} {
+		var invalid ciCriticalPathJobMatrix
+		if err := yaml.Unmarshal([]byte(scalar), &invalid); err == nil {
+			t.Errorf("unsupported scalar matrix %s was accepted", scalar)
+		}
+	}
+	var static ciCriticalPathJobMatrix
+	if err := yaml.Unmarshal([]byte("shard: [1, 2]\n"), &static); err != nil || static.Expression != "" || !slices.Equal(static.Shard, []int{1, 2}) || !slices.Equal(static.Keys, []string{"shard"}) {
+		t.Fatalf("static matrix decode: %+v, %v", static, err)
+	}
 }
 
 func TestForkVerifyRunsOnlyInForks(t *testing.T) {

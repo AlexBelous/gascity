@@ -738,6 +738,8 @@ ACCEPTANCE_TIMEOUT ?= 15m
 ## ACCEPTANCE_GO_TEST_FLAGS passes extra `go test` flags through, which is how
 ## you narrow a run: ACCEPTANCE_GO_TEST_FLAGS='-run TestBeadsInitTopologyMatrix'
 ACCEPTANCE_GO_TEST_FLAGS ?=
+## ACCEPTANCE_GO_TEST_PACKAGES selects packages while retaining the same test environment.
+ACCEPTANCE_GO_TEST_PACKAGES ?= ./test/acceptance/...
 ## TEST_ENV is `env -i` with a fixed allowlist, so every variable the acceptance
 ## tests read has to be named on the recipe line below or it is dropped and the
 ## test binary skips on it. That is how `make test-beads-topology-matrix` came
@@ -756,8 +758,17 @@ test-acceptance: bazel-tmpdir
 	$(BAZEL_TEST) --config=acceptance //test/acceptance:acceptance_test
 
 ## test-acceptance-go: Tier A acceptance with plain go test (honours the ACCEPTANCE_* knobs above)
+ACCEPTANCE_TEST_ENV = $(TEST_ENV) GOFLAGS= GOENV=off GOWORK=off GC_ACCEPTANCE_BEADS_PROVIDER="$${GC_ACCEPTANCE_BEADS_PROVIDER-}" GC_ACCEPTANCE_BD_BIN="$${GC_ACCEPTANCE_BD_BIN-}" GC_ACCEPTANCE_LEGACY_GC_BIN="$${GC_ACCEPTANCE_LEGACY_GC_BIN-}" GC_ACCEPTANCE_TOPOLOGY_MATRIX="$(ACCEPTANCE_TOPOLOGY_MATRIX)" GC_ACCEPTANCE_PERF="$(ACCEPTANCE_PERF)" GC_REQUIRE_ACCEPTANCE_TOOLING="$(ACCEPTANCE_REQUIRE_TOOLING)" GC_REQUIRE_ACCEPTANCE_LEGACY_GC="$(ACCEPTANCE_REQUIRE_LEGACY_GC)"
+
+.PHONY: test-acceptance-packages-go test-acceptance-platform-go
+test-acceptance-platform-go:
+	@$(ACCEPTANCE_TEST_ENV) go env GOOS GOARCH CGO_ENABLED
+
+test-acceptance-packages-go:
+	@$(ACCEPTANCE_TEST_ENV) go list -tags acceptance_a ./test/acceptance/...
+
 test-acceptance-go:
-	$(TEST_ENV) GOFLAGS= GOENV=off GOWORK=off GC_ACCEPTANCE_BEADS_PROVIDER="$${GC_ACCEPTANCE_BEADS_PROVIDER-}" GC_ACCEPTANCE_BD_BIN="$${GC_ACCEPTANCE_BD_BIN-}" GC_ACCEPTANCE_LEGACY_GC_BIN="$${GC_ACCEPTANCE_LEGACY_GC_BIN-}" GC_ACCEPTANCE_TOPOLOGY_MATRIX="$(ACCEPTANCE_TOPOLOGY_MATRIX)" GC_ACCEPTANCE_PERF="$(ACCEPTANCE_PERF)" GC_REQUIRE_ACCEPTANCE_TOOLING="$(ACCEPTANCE_REQUIRE_TOOLING)" GC_REQUIRE_ACCEPTANCE_LEGACY_GC="$(ACCEPTANCE_REQUIRE_LEGACY_GC)" go test -tags acceptance_a -timeout $(ACCEPTANCE_TIMEOUT) $(ACCEPTANCE_GO_TEST_FLAGS) ./test/acceptance/...
+	$(ACCEPTANCE_TEST_ENV) go test -tags acceptance_a -timeout $(ACCEPTANCE_TIMEOUT) $(ACCEPTANCE_GO_TEST_FLAGS) $(ACCEPTANCE_GO_TEST_PACKAGES)
 
 ## test-beads-topology-matrix: run the init topology matrix on its own.
 ## Every supported way to initialise a beads scope — proxied-local, direct-local,

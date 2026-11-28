@@ -165,6 +165,7 @@ func TestMacRegressionSummaryFailsClosed(t *testing.T) {
 	run := func(smoke, full, formulas bool, results map[string]string) map[string]string {
 		env := map[string]string{
 			"GATE_RESULT":         "success",
+			"REPOSITORY_OWNER_ID": "255961667",
 			"RUN_SMOKE":           map[bool]string{true: "true", false: "false"}[smoke],
 			"RUN_FULL":            map[bool]string{true: "true", false: "false"}[full],
 			"RUN_REVIEW_FORMULAS": map[bool]string{true: "true", false: "false"}[formulas],
@@ -211,6 +212,32 @@ func TestMacRegressionSummaryFailsClosed(t *testing.T) {
 		{name: "review-formulas requested and skipped", env: run(true, true, true, map[string]string{"REVIEW_FORMULAS": "skipped"})},
 		{name: "review-formulas failed", env: run(true, true, true, map[string]string{"REVIEW_FORMULAS": "failure"})},
 	}
+	for _, result := range []string{"failure", "skipped", "cancelled", ""} { //nolint:misspell // GitHub Actions result spelling
+		cases = append(cases, struct {
+			name string
+			env  map[string]string
+			pass bool
+		}{name: "canonical acceptance " + result, env: run(true, false, false, map[string]string{"ACCEPTANCE": result})})
+		for _, tier := range []string{"ACCEPTANCE_PLAN", "ACCEPTANCE_FORK", "ACCEPTANCE_CONTRACTS"} {
+			fork := map[string]string{"REPOSITORY_OWNER_ID": "1", "ACCEPTANCE_PLAN": "success", "ACCEPTANCE_FORK": "success", "ACCEPTANCE_CONTRACTS": "success"}
+			fork[tier] = result
+			cases = append(cases, struct {
+				name string
+				env  map[string]string
+				pass bool
+			}{
+				name: "fork " + tier + " " + result, env: run(true, false, false, fork),
+			})
+		}
+	}
+	cases = append(cases, struct {
+		name string
+		env  map[string]string
+		pass bool
+	}{
+		name: "fork acceptance all green", pass: true,
+		env: run(true, false, false, map[string]string{"REPOSITORY_OWNER_ID": "1", "ACCEPTANCE_PLAN": "success", "ACCEPTANCE_FORK": "success", "ACCEPTANCE_CONTRACTS": "success"}),
+	})
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			if pass, out := runMacSummary(t, tc.env); pass != tc.pass {
@@ -241,11 +268,14 @@ func TestMacRegressionTiersDoNotMaskFailures(t *testing.T) {
 		}
 	}
 	for name, want := range map[string]string{
-		"RUN_FULL":            "${{ needs.gate.outputs.run_full }}",
-		"RUN_REVIEW_FORMULAS": "${{ needs.gate.outputs.run_review_formulas }}",
-		"COVER":               "${{ needs.mac-cover.result }}",
-		"INT_BDSTORE":         "${{ needs.mac-integration-bdstore.result }}",
-		"REVIEW_FORMULAS":     "${{ needs.mac-integration-review-formulas.result }}",
+		"RUN_FULL":             "${{ needs.gate.outputs.run_full }}",
+		"RUN_REVIEW_FORMULAS":  "${{ needs.gate.outputs.run_review_formulas }}",
+		"COVER":                "${{ needs.mac-cover.result }}",
+		"ACCEPTANCE_PLAN":      "${{ needs.mac-acceptance-plan.result }}",
+		"ACCEPTANCE_FORK":      "${{ needs.mac-acceptance-fork.result }}",
+		"ACCEPTANCE_CONTRACTS": "${{ needs.mac-acceptance-contracts.result }}",
+		"INT_BDSTORE":          "${{ needs.mac-integration-bdstore.result }}",
+		"REVIEW_FORMULAS":      "${{ needs.mac-integration-review-formulas.result }}",
 	} {
 		if got := summarize.Env[name]; got != want {
 			t.Errorf("summary env %s = %q, want %q", name, got, want)

@@ -281,6 +281,7 @@ jobs:
       - name: Lint
         env:
           GOLANGCI_LINT_CACHE: ${{ github.workspace }}/.cache/golangci-lint
+          LINT_FLAGS: ${{ github.repository_owner_id != '255961667' && '--verbose' || '' }}
         run: make lint-golangci
       - name: Format
         run: make fmt-check
@@ -364,7 +365,7 @@ jobs:
     needs:
       - runner-policy
       - gate
-    if: needs.gate.outputs.run_smoke == 'true'
+    if: needs.gate.outputs.run_smoke == 'true' && github.repository_owner_id == '255961667'
     runs-on: ${{ needs.runner-policy.outputs.runner_macos }}
     # Fork-hosted Macs need setup and teardown headroom around the 20m test.
     timeout-minutes: ${{ github.repository_owner_id == '255961667' && 25 || 45 }}
@@ -390,6 +391,105 @@ jobs:
       # does not hide the others.
       - name: Run external bd CLI contract
         if: ${{ !cancelled() }}
+        run: make test-bd-cli-contract
+      - name: Run external bd CLI contract HOME isolation
+        if: ${{ !cancelled() }}
+        run: make test-bd-cli-contract-home-isolation
+
+  # Inventory once on the same runner and with the same Make test environment.
+  mac-acceptance-plan:
+    needs: [runner-policy, gate]
+    if: needs.gate.outputs.run_smoke == 'true' && github.repository_owner_id != '255961667'
+    runs-on: ${{ needs.runner-policy.outputs.runner_macos }}
+    timeout-minutes: 45
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      identity: ${{ steps.plan.outputs.identity }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          repository: ${{ inputs.head_repo || github.repository }}
+          ref: ${{ inputs.head_sha || github.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup-gascity-macos
+        with:
+          dolt-version: ${{ env.DOLT_VERSION }}
+          bd-version: ${{ env.BD_VERSION }}
+          install-claude-cli: "true"
+      - name: Build complete inventory
+        id: plan
+        shell: bash
+        run: |
+          set -euo pipefail
+          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s .github/workflows/scripts -p 'test_mac_acceptance_plan.py'
+          make -s test-acceptance-packages-go > "$RUNNER_TEMP/acceptance-packages"
+          make -s test-acceptance-go ACCEPTANCE_TIMEOUT=20m ACCEPTANCE_GO_TEST_PACKAGES=./test/acceptance             "ACCEPTANCE_GO_TEST_FLAGS=-count=1 -list '^(Test|Example|Fuzz)'" > "$RUNNER_TEMP/acceptance-tests"
+          matrix=$(python3 .github/workflows/scripts/mac_acceptance_plan.py "$RUNNER_TEMP/acceptance-packages" "$RUNNER_TEMP/acceptance-tests")
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          identity=$(bash .github/workflows/scripts/mac_acceptance_identity.sh)
+          [[ -n "$identity" ]]
+          echo "identity=$identity" >> "$GITHUB_OUTPUT"
+
+  mac-acceptance-fork:
+    name: Mac / acceptance / ${{ matrix.label }}
+    needs: [runner-policy, gate, mac-acceptance-plan]
+    if: needs.gate.outputs.run_smoke == 'true' && github.repository_owner_id != '255961667' && needs.mac-acceptance-plan.result == 'success'
+    runs-on: ${{ needs.runner-policy.outputs.runner_macos }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.mac-acceptance-plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          repository: ${{ inputs.head_repo || github.repository }}
+          ref: ${{ inputs.head_sha || github.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup-gascity-macos
+        with:
+          dolt-version: ${{ env.DOLT_VERSION }}
+          bd-version: ${{ env.BD_VERSION }}
+          install-claude-cli: "true"
+      - name: Verify inventory identity
+        env:
+          EXPECTED_IDENTITY: ${{ needs.mac-acceptance-plan.outputs.identity }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ -n "$EXPECTED_IDENTITY" ]]
+          identity=$(bash .github/workflows/scripts/mac_acceptance_identity.sh)
+          [[ -n "$identity" && "$identity" == "$EXPECTED_IDENTITY" ]]
+      - name: Run acceptance slice
+        env:
+          ACCEPTANCE_PACKAGE: ${{ matrix.package }}
+          ACCEPTANCE_FLAGS: ${{ matrix.flags }}
+          EXPECTED_TESTS: ${{ matrix.expected }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -n "$EXPECTED_TESTS" ]]; then
+            make -s test-acceptance-go ACCEPTANCE_TIMEOUT=20m "ACCEPTANCE_GO_TEST_PACKAGES=$ACCEPTANCE_PACKAGE" "ACCEPTANCE_GO_TEST_FLAGS=$ACCEPTANCE_FLAGS" | python3 .github/workflows/scripts/mac_acceptance_verify.py "$EXPECTED_TESTS"
+          else
+            make test-acceptance-go ACCEPTANCE_TIMEOUT=20m "ACCEPTANCE_GO_TEST_PACKAGES=$ACCEPTANCE_PACKAGE" "ACCEPTANCE_GO_TEST_FLAGS=$ACCEPTANCE_FLAGS"
+          fi
+
+  mac-acceptance-contracts:
+    needs: [runner-policy, gate]
+    if: needs.gate.outputs.run_smoke == 'true' && github.repository_owner_id != '255961667'
+    runs-on: ${{ needs.runner-policy.outputs.runner_macos }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          repository: ${{ inputs.head_repo || github.repository }}
+          ref: ${{ inputs.head_sha || github.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup-gascity-macos
+        with:
+          dolt-version: ${{ env.DOLT_VERSION }}
+          bd-version: ${{ env.BD_VERSION }}
+          install-claude-cli: "true"
+      - name: Run external bd CLI contract
         run: make test-bd-cli-contract
       - name: Run external bd CLI contract HOME isolation
         if: ${{ !cancelled() }}
@@ -645,6 +745,9 @@ jobs:
       - mac-unit
       - mac-cmd-gc-process
       - mac-acceptance
+      - mac-acceptance-plan
+      - mac-acceptance-fork
+      - mac-acceptance-contracts
       - mac-cover
       - mac-integration-packages
       - mac-integration-bdstore
@@ -663,6 +766,10 @@ jobs:
           UNIT: ${{ needs.mac-unit.result }}
           CMD_GC: ${{ needs.mac-cmd-gc-process.result }}
           ACCEPTANCE: ${{ needs.mac-acceptance.result }}
+          ACCEPTANCE_PLAN: ${{ needs.mac-acceptance-plan.result }}
+          ACCEPTANCE_FORK: ${{ needs.mac-acceptance-fork.result }}
+          ACCEPTANCE_CONTRACTS: ${{ needs.mac-acceptance-contracts.result }}
+          REPOSITORY_OWNER_ID: ${{ github.repository_owner_id }}
           COVER: ${{ needs.mac-cover.result }}
           INT_PACKAGES: ${{ needs.mac-integration-packages.result }}
           INT_BDSTORE: ${{ needs.mac-integration-bdstore.result }}
@@ -698,7 +805,12 @@ jobs:
           # skipped, cancelled, failure, or no result at all fails the run.
           required=()
           if [[ "${RUN_SMOKE}" == "true" ]]; then
-            required+=("Mac / quality=${QUALITY}" "Mac / make test-mac=${UNIT}" "Mac / cmd-gc process=${CMD_GC}" "Mac / acceptance (Tier A)=${ACCEPTANCE}")
+            required+=("Mac / quality=${QUALITY}" "Mac / make test-mac=${UNIT}" "Mac / cmd-gc process=${CMD_GC}")
+            if [[ "$REPOSITORY_OWNER_ID" == "255961667" ]]; then
+              required+=("Mac / acceptance (Tier A)=${ACCEPTANCE}")
+            else
+              required+=("Mac / acceptance inventory=${ACCEPTANCE_PLAN}" "Mac / acceptance slices=${ACCEPTANCE_FORK}" "Mac / acceptance contracts=${ACCEPTANCE_CONTRACTS}")
+            fi
           fi
           if [[ "${RUN_FULL}" == "true" ]]; then
             required+=("Mac / test-cover-mac=${COVER}" "Mac / integration packages=${INT_PACKAGES}" "Mac / integration bdstore=${INT_BDSTORE}" "Mac / integration rest=${INT_REST}")

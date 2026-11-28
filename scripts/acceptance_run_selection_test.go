@@ -233,6 +233,14 @@ func TestAcceptancePerfGateHasALane(t *testing.T) {
 	if recipe == "" {
 		t.Fatal("the Makefile has no test-acceptance-go recipe; the scan is broken")
 	}
+	if strings.Contains(recipe, "$(ACCEPTANCE_TEST_ENV)") {
+		for _, line := range lines {
+			if strings.HasPrefix(line, "ACCEPTANCE_TEST_ENV = ") {
+				recipe += "\n" + line
+				break
+			}
+		}
+	}
 	if !strings.Contains(recipe, gate+"=") {
 		t.Errorf("`make test-acceptance-go` does not pass %s through its env -i allowlist, so exporting it "+
 			"runs the suite with the perf gate silently off:\n%s", gate, recipe)

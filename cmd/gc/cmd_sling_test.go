@@ -1336,6 +1336,16 @@ func TestDoSlingNudgePoolUsesCityStoreForSessionBeads(t *testing.T) {
 		return cityStore, nil
 	}
 	t.Cleanup(func() { slingOpenCityStore = prevOpen })
+	// The fallback queue owns its own nudges-store handle. Keep that path on
+	// the fixture's city store too, instead of opening a real bd subprocess.
+	prevNudgeStore := openOwnedNudgeBeadStore
+	openOwnedNudgeBeadStore = func(path string) (beads.NudgesStore, beads.Store) {
+		if path != deps.CityPath {
+			t.Fatalf("openOwnedNudgeBeadStore(%q), want %q", path, deps.CityPath)
+		}
+		return beads.NudgesStore{Store: cityStore}, nil
+	}
+	t.Cleanup(func() { openOwnedNudgeBeadStore = prevNudgeStore })
 	prevPoller := startNudgePoller
 	startNudgePoller = func(_, _, _ string) error { return nil }
 	t.Cleanup(func() { startNudgePoller = prevPoller })

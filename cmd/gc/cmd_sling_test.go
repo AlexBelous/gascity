@@ -1062,6 +1062,7 @@ func TestDoSlingNudgeFixedAgent(t *testing.T) {
 
 	deps, stdout, stderr := testDeps(cfg, sp, runner.run)
 	deps.CityPath = t.TempDir()
+	cleanupManagedDoltTestCity(t, deps.CityPath)
 	prev := startNudgePoller
 	startNudgePoller = func(_, _, _ string) error { return nil }
 	t.Cleanup(func() { startNudgePoller = prev })
@@ -1096,6 +1097,7 @@ func TestDoSlingNudgeNoSession(t *testing.T) {
 
 	deps, stdout, stderr := testDeps(cfg, sp, runner.run)
 	deps.CityPath = t.TempDir() // isolated path so poke doesn't hit real socket
+	cleanupManagedDoltTestCity(t, deps.CityPath)
 	opts := testOpts(a, "BL-1")
 	opts.Nudge = true
 	code := doSling(opts, deps, nil, stdout, stderr)
@@ -1150,6 +1152,7 @@ func TestDoSlingNudgePoolMember(t *testing.T) {
 
 	deps, stdout, stderr := testDeps(cfg, sp, runner.run)
 	deps.CityPath = t.TempDir()
+	cleanupManagedDoltTestCity(t, deps.CityPath)
 	prev := startNudgePoller
 	startNudgePoller = func(_, _, _ string) error { return nil }
 	t.Cleanup(func() { startNudgePoller = prev })
@@ -1189,6 +1192,7 @@ func TestDoSlingNudgePoolMemberUsesBeadDerivedSessionName(t *testing.T) {
 
 	deps, stdout, stderr := testDeps(cfg, sp, runner.run)
 	deps.CityPath = t.TempDir()
+	cleanupManagedDoltTestCity(t, deps.CityPath)
 	store := newSlingTestStore()
 	deps = slingDepsWithStore(deps, store)
 	sessionBead, err := store.Create(beads.Bead{
@@ -1402,6 +1406,7 @@ func TestDoSlingNudgePoolMemberBindingQualifiedCityScope(t *testing.T) {
 
 	deps, stdout, stderr := testDeps(cfg, sp, runner.run)
 	deps.CityPath = t.TempDir()
+	cleanupManagedDoltTestCity(t, deps.CityPath)
 	if _, err := deps.Store.Create(beads.Bead{
 		Title:  "testpack.worker-1",
 		Type:   sessionBeadType,
@@ -6373,6 +6378,7 @@ func TestBatchOnNudgeOnce(t *testing.T) {
 
 	deps, stdout, stderr := testDeps(cfg, sp, runner.run)
 	deps.CityPath = t.TempDir()
+	cleanupManagedDoltTestCity(t, deps.CityPath)
 	prev := startNudgePoller
 	startNudgePoller = func(_, _, _ string) error { return nil }
 	t.Cleanup(func() { startNudgePoller = prev })

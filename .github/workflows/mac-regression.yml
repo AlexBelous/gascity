@@ -290,7 +290,7 @@ jobs:
           if [ "$FORK_LINT" = true ]; then
             date -u '+fork-lint start utc=%Y-%m-%dT%H:%M:%SZ' || :
             lint_rc=0
-            LINT_GOMEMLIMIT=4GiB GOMAXPROCS=1 make lint-golangci || lint_rc=$?
+            GL_DEBUG=goanalysis LINT_FLAGS="$LINT_FLAGS --concurrency=2" LINT_GOMEMLIMIT=4GiB GOMAXPROCS=1 make lint-golangci || lint_rc=$?
             date -u "+fork-lint end utc=%Y-%m-%dT%H:%M:%SZ exit=$lint_rc" || :
             exit "$lint_rc"
           else
@@ -410,7 +410,7 @@ jobs:
     runs-on: ${{ needs.runner-policy.outputs.runner_macos }}
     # GitHub-hosted fork Macs need extra time for cold compilation/setup;
     # the test's own 20m limit stays unchanged. Soaks retain 90m.
-    timeout-minutes: ${{ (inputs.go_test_count || '1') != '1' && 90 || github.repository_owner_id != '255961667' && 120 || 20 }}
+    timeout-minutes: ${{ (inputs.go_test_count || '1') != '1' && 90 || github.repository_owner_id != '255961667' && matrix.shard == 6 && 180 || github.repository_owner_id != '255961667' && 120 || 20 }}
     strategy:
       fail-fast: false
       matrix:
@@ -445,7 +445,12 @@ jobs:
             CMD_GC_PROCESS_COUNT="$GO_TEST_COUNT_INPUT" CMD_GC_PROCESS_TIMEOUT="$timeout"
       - name: Run product metrics testhook profile
         if: ${{ matrix.shard == 6 }}
-        run: make test-productmetrics-testhook
+        env:
+          MAC_PROCESS_DIAGNOSTICS: ${{ github.repository_owner_id != '255961667' && '1' || '' }}
+        run: |
+          source .github/workflows/scripts/mac_process_sampler.sh
+          mac_process_sampler_start
+          make test-productmetrics-testhook
 
   # Tier A acceptance — smoke-level gate on every PR.
   mac-acceptance:

@@ -199,12 +199,19 @@ func TestProductMetricsTesthookProfileIsFocusedAndRequired(t *testing.T) {
 	macJob := readCriticalPathWorkflow(t, "mac-regression.yml").Jobs["mac-cmd-gc-process"]
 	var macTaggedSteps []ciCriticalPathStep
 	for _, step := range macJob.Steps {
-		if strings.TrimSpace(step.Run) == "make test-productmetrics-testhook" {
+		if strings.Contains(step.Run, "make test-productmetrics-testhook") {
 			macTaggedSteps = append(macTaggedSteps, step)
 		}
 	}
 	if len(macTaggedSteps) != 1 || macTaggedSteps[0].If != "${{ matrix.shard == 6 }}" {
 		t.Errorf("Mac tagged profile steps = %v, want one execution on historical shard 6", macTaggedSteps)
+	}
+	if len(macTaggedSteps) == 1 {
+		step := macTaggedSteps[0]
+		const wantRun = "source .github/workflows/scripts/mac_process_sampler.sh\nmac_process_sampler_start\nmake test-productmetrics-testhook"
+		if strings.TrimSpace(step.Run) != wantRun || step.Env["MAC_PROCESS_DIAGNOSTICS"] != "${{ github.repository_owner_id != '255961667' && '1' || '' }}" {
+			t.Errorf("Mac tagged profile sampler or command changed: %+v", step)
+		}
 	}
 }
 
@@ -556,11 +563,21 @@ func TestMacQualityPreservesOwnerTimeout(t *testing.T) {
 	if job.TimeoutMinutes != want {
 		t.Errorf("mac-quality timeout = %q, want %q", job.TimeoutMinutes, want)
 	}
+	for _, step := range job.Steps {
+		if step.Name == "Lint" {
+			const fork = `GL_DEBUG=goanalysis LINT_FLAGS="$LINT_FLAGS --concurrency=2" LINT_GOMEMLIMIT=4GiB GOMAXPROCS=1 make lint-golangci || lint_rc=$?`
+			if !strings.Contains(step.Run, fork) || !strings.Contains(step.Run, "else\n  make lint-golangci\nfi") {
+				t.Errorf("lint owner commands changed: %s", step.Run)
+			}
+			return
+		}
+	}
+	t.Error("mac-quality Lint step missing")
 }
 
 func TestMacProcessPreservesShardBudget(t *testing.T) {
 	job := readCriticalPathWorkflow(t, "mac-regression.yml").Jobs["mac-cmd-gc-process"]
-	const want = "${{ (inputs.go_test_count || '1') != '1' && 90 || github.repository_owner_id != '255961667' && 120 || 20 }}"
+	const want = "${{ (inputs.go_test_count || '1') != '1' && 90 || github.repository_owner_id != '255961667' && matrix.shard == 6 && 180 || github.repository_owner_id != '255961667' && 120 || 20 }}"
 	if job.TimeoutMinutes != want {
 		t.Errorf("process timeout = %q, want %q", job.TimeoutMinutes, want)
 	}
@@ -591,7 +608,7 @@ func TestBazelForkLocalUnitTimeoutScope(t *testing.T) {
 	if !ok {
 		t.Fatal("Bazel lane job is missing")
 	}
-	const want = "${{ github.repository_owner_id != '255961667' && needs.rbe.outputs.mode == 'local' && matrix.lane == 'unit' && 120 || 90 }}"
+	const want = "${{ github.repository_owner_id != '255961667' && needs.rbe.outputs.mode == 'local' && matrix.lane == 'unit' && 180 || 90 }}"
 	if job.TimeoutMinutes != want {
 		t.Errorf("Bazel lane timeout = %q, want %q", job.TimeoutMinutes, want)
 	}
@@ -1128,5 +1145,118 @@ func TestNotifyImageRebuildsRunsOnlyInCanonicalRepository(t *testing.T) {
 	}
 	if got, want := notify.If, "github.repository == 'gastownhall/gascity'"; got != want {
 		t.Fatalf("notify job if = %q, want %q", got, want)
+	}
+}
+
+// TestBazelForkUnitCommandScope exercises the actual workflow shell with fake
+// commands, including the timeout exit statuses, without starting Bazel.
+func TestBazelForkUnitCommandScope(t *testing.T) {
+	wf := readMultiLaneWorkflow(t)
+	var script, heap string
+	for _, step := range wf.Jobs["lane"].Steps {
+		if step.ID == "test" {
+			script = step.Run
+		}
+		if step.Name == "Bazel client heap" {
+			heap = step.Run
+		}
+	}
+	if script == "" || heap == "" {
+		t.Fatal("missing command or heap step")
+	}
+	cases := []struct {
+		name, fork, mode, lane, bazelRC, timeoutRC string
+		wrapped                                    bool
+		want                                       int
+	}{
+		{"fork local unit", "true", "local", "unit", "0", "0", true, 0},
+		{"bazel failure", "true", "local", "unit", "7", "0", true, 7},
+		{"timeout", "true", "local", "unit", "0", "124", true, 124},
+		{"kill", "true", "local", "unit", "0", "137", true, 137},
+		{"canonical", "false", "local", "unit", "0", "0", false, 0},
+		{"cache", "true", "cache", "unit", "0", "0", false, 0},
+		{"other lane", "true", "local", "integration", "0", "0", false, 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			capture := filepath.Join(dir, "capture")
+			bin := filepath.Join(dir, "bin")
+			if err := os.Mkdir(bin, 0700); err != nil {
+				t.Fatal(err)
+			}
+			fakeBazel := `#!/bin/sh
+printf 'bazel %s\n' "$*" >> "$CAPTURE"
+exit "$BAZEL_RC"
+`
+			fakeTimeout := `#!/bin/sh
+printf 'timeout %s\n' "$*" >> "$CAPTURE"
+if [ "$TIMEOUT_RC" != 0 ]; then exit "$TIMEOUT_RC"; fi
+if [ "$1" = --signal=KILL ]; then shift 2; else shift 3; fi
+exec "$@"
+`
+			for name, body := range map[string]string{"bazel": fakeBazel, "timeout": fakeTimeout} {
+				if err := os.WriteFile(filepath.Join(bin, name), []byte(body), 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			env := map[string]string{
+				"PATH": bin + ":" + os.Getenv("PATH"), "CAPTURE": capture, "BAZEL_RC": tc.bazelRC,
+				"TIMEOUT_RC": tc.timeoutRC, "FORK_REPO": tc.fork, "MODE": tc.mode, "LANE": tc.lane,
+				"EVIDENCE_ONLY": "false", "CMD": "test --config=ci --keep_going //...", "RUNNER_TEMP": dir,
+				"GITHUB_STEP_SUMMARY": filepath.Join(dir, "summary"),
+			}
+			output, err := runWorkflowStepScript(t, dir, script, env)
+			rc := exitCode(err)
+			if rc != tc.want {
+				t.Errorf("exit %d want %d: %s", rc, tc.want, output)
+			}
+			data, err := os.ReadFile(capture)
+			if err != nil {
+				t.Fatal(err)
+			}
+			text := string(data)
+			if strings.Contains(text, "timeout --signal=INT --kill-after=30s 165m bazel ") != tc.wrapped {
+				t.Errorf("wrapper mismatch: %q", text)
+			}
+			if tc.timeoutRC == "0" {
+				for _, want := range []string{"test --config=ci --keep_going //...", "--profile=", "--build_event_json_file=", "--execution_log_compact_file=", "--experimental_build_event_upload_strategy=local"} {
+					if !strings.Contains(text, want) {
+						t.Errorf("missing %s: %s", want, text)
+					}
+				}
+			}
+			if tc.wrapped && !strings.Contains(text, "--jobs=1 --local_test_jobs=1") {
+				t.Errorf("missing local limits: %s", text)
+			}
+			if !tc.wrapped && strings.Contains(text, "--jobs=1 --local_test_jobs=1") {
+				t.Errorf("unexpected local limits: %s", text)
+			}
+			if tc.timeoutRC != "0" {
+				return
+			}
+			if err := os.Remove(capture); err != nil {
+				t.Fatal(err)
+			}
+			env["BAZEL_RC"] = "0"
+			env["TIMEOUT_RC"] = "0"
+			if out, err := runWorkflowStepScript(t, dir, heap, env); err != nil {
+				t.Fatalf("heap: %v: %s", err, out)
+			}
+			data, err = os.ReadFile(capture)
+			if err != nil {
+				t.Fatal(err)
+			}
+			text = string(data)
+			if strings.Contains(text, "timeout --signal=KILL 30s bazel --noblock_for_lock info ") != tc.wrapped {
+				t.Errorf("heap scope mismatch: %s", text)
+			}
+			if tc.wrapped {
+				env["TIMEOUT_RC"] = "124"
+				if out, err := runWorkflowStepScript(t, dir, heap, env); err != nil {
+					t.Errorf("heap timeout must remain advisory: %v: %s", err, out)
+				}
+			}
+		})
 	}
 }

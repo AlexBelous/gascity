@@ -473,7 +473,7 @@ jobs:
     # critical lanes (ga-vnycm2.12). A fork repository's own CI (mode local)
     # has no Blacksmith: Ubuntu 24.04 matches the pinned native toolchain.
     runs-on: ${{ github.repository_owner_id != '255961667' && 'ubuntu-24.04' || (matrix.lane == 'unit' || matrix.lane == 'acceptance') && 'blacksmith-8vcpu-ubuntu-2404' || 'blacksmith-4vcpu-ubuntu-2404' }}
-    timeout-minutes: ${{ github.repository_owner_id != '255961667' && needs.rbe.outputs.mode == 'local' && matrix.lane == 'unit' && 120 || 90 }}
+    timeout-minutes: ${{ github.repository_owner_id != '255961667' && needs.rbe.outputs.mode == 'local' && matrix.lane == 'unit' && 180 || 90 }}
     permissions:
       contents: read
       issues: read # worker-env drift issues (tools/rbe/worker-env-drift)
@@ -768,7 +768,11 @@ jobs:
           if [ "$FORK_REPO" = true ] && [ "$MODE" = local ] && [ "$LANE" = unit ]; then
             date -u '+fork-unit-command start utc=%Y-%m-%dT%H:%M:%SZ' || :
           fi
-          bazel "${args[@]}" \
+          runner=()
+          if [ "$FORK_REPO" = true ] && [ "$MODE" = local ] && [ "$LANE" = unit ]; then
+            runner=(timeout --signal=INT --kill-after=30s 165m)
+          fi
+          "${runner[@]}" bazel "${args[@]}" \
             --profile="$RUNNER_TEMP/bazel-profile.json" \
             --build_event_json_file="$RUNNER_TEMP/bazel-bep.json" \
             --execution_log_compact_file="$RUNNER_TEMP/bazel-exec.log.zst" \
@@ -885,8 +889,14 @@ jobs:
         if: always() && (steps.bazel.outcome == 'success' || steps.bazel-fallback.outcome == 'success')
         env:
           LANE: ${{ matrix.lane }}
+          MODE: ${{ needs.rbe.outputs.mode }}
+          FORK_REPO: ${{ github.repository_owner_id != '255961667' }}
         run: |
-          info=$(bazel info peak-heap-size used-heap-size-after-gc max-heap-size 2>/dev/null || true)
+          if [ "$FORK_REPO" = true ] && [ "$MODE" = local ] && [ "$LANE" = unit ]; then
+            info=$(timeout --signal=KILL 30s bazel --noblock_for_lock info peak-heap-size used-heap-size-after-gc max-heap-size 2>/dev/null || true)
+          else
+            info=$(bazel info peak-heap-size used-heap-size-after-gc max-heap-size 2>/dev/null || true)
+          fi
           echo "bazel / $LANE heap: $(tr '\n' ' ' <<<"${info:-unavailable}")" | tee -a "$GITHUB_STEP_SUMMARY"
           peak=$(sed -n 's/^peak-heap-size: \([0-9][0-9]*\)MB$/\1/p' <<<"$info")
           if [ -n "$peak" ] && [ "$peak" -gt 3584 ]; then

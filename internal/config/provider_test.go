@@ -1025,3 +1025,28 @@ func TestProviderSessionCreateTransportBuiltinGolden(t *testing.T) {
 		}
 	}
 }
+
+func TestBuiltinProviderLookupMatchesCatalog(t *testing.T) {
+	for name, want := range BuiltinProviders() {
+		got, ok := builtinProvider(name)
+		if !ok || !hasBuiltinProvider(name) || !reflect.DeepEqual(got, want) {
+			t.Errorf("single builtin %q differs from catalog", name)
+		}
+		if len(got.Args) > 0 {
+			got.Args[0] = "changed"
+		}
+		for key := range got.Env {
+			got.Env[key] = "changed"
+			break
+		}
+		fresh, _ := builtinProvider(name)
+		if !reflect.DeepEqual(fresh, want) {
+			t.Errorf("single builtin %q shares mutable data", name)
+		}
+	}
+	for _, name := range []string{"", "not-a-builtin", "CLAUDE"} {
+		if _, ok := builtinProvider(name); ok || hasBuiltinProvider(name) {
+			t.Errorf("unexpected builtin %q", name)
+		}
+	}
+}

@@ -208,14 +208,13 @@ func lookupProviderLayers(name string, cityProviders map[string]ProviderSpec, lo
 			}
 			// Phase A legacy: layer city overrides on top of the built-in
 			// if the provider name or command matches a known builtin.
-			builtins := BuiltinProviders()
-			if base, ok := builtins[name]; ok {
+			if base, ok := builtinProvider(name); ok {
 				base = normalizeProviderLayerArgsForSchema(base, base.OptionsSchema)
 				child := normalizeProviderLayerArgsForSchema(spec, providerSchemaForLayerArgs(base, spec))
 				merged := MergeProviderOverBuiltin(base, child)
 				return &merged, acpOmittedArgs([]ProviderSpec{child, base}), nil
 			}
-			if base, ok := builtins[spec.Command]; ok {
+			if base, ok := builtinProvider(spec.Command); ok {
 				base = normalizeProviderLayerArgsForSchema(base, base.OptionsSchema)
 				child := normalizeProviderLayerArgsForSchema(spec, providerSchemaForLayerArgs(base, spec))
 				merged := MergeProviderOverBuiltin(base, child)
@@ -227,8 +226,7 @@ func lookupProviderLayers(name string, cityProviders map[string]ProviderSpec, lo
 	}
 
 	// Fall back to built-in presets.
-	builtins := BuiltinProviders()
-	if spec, ok := builtins[name]; ok {
+	if spec, ok := builtinProvider(name); ok {
 		if _, err := lookPath(spec.pathCheckBinary()); err != nil {
 			return nil, nil, fmt.Errorf("%w: provider %q command %q", ErrProviderNotInPATH, name, spec.pathCheckBinary())
 		}
@@ -556,13 +554,12 @@ func normalizeProviderLayerArgsForSchema(spec ProviderSpec, schema []ProviderOpt
 // than "gemini". Fixing this requires a deeper design decision about
 // how to parse args for wrapped providers and is deferred.
 func resolveProviderKind(name string, cityProviders map[string]ProviderSpec) string {
-	builtins := BuiltinProviders()
-	if _, ok := builtins[name]; ok {
+	if hasBuiltinProvider(name) {
 		return name
 	}
 	if cityProviders != nil {
 		if spec, ok := cityProviders[name]; ok && spec.Command != "" {
-			if _, ok := builtins[spec.Command]; ok {
+			if hasBuiltinProvider(spec.Command) {
 				return spec.Command
 			}
 		}
@@ -584,7 +581,6 @@ func resolveProviderKind(name string, cityProviders map[string]ProviderSpec) str
 // provider (e.g. [providers.my-fast-claude] base = "builtin:claude")
 // be recognized as claude-family.
 func BuiltinFamily(name string, cityProviders map[string]ProviderSpec) string {
-	builtins := BuiltinProviders()
 	if cityProviders != nil {
 		if spec, ok := cityProviders[name]; ok {
 			// A city provider with an explicit base declaration owns its
@@ -601,11 +597,11 @@ func BuiltinFamily(name string, cityProviders map[string]ProviderSpec) string {
 			}
 			// Phase A legacy auto-inheritance: no `base` declared. Same-name
 			// shadowing and command-match both retain the legacy built-in family.
-			if _, ok := builtins[name]; ok {
+			if hasBuiltinProvider(name) {
 				return name
 			}
 			if spec.Command != "" {
-				if _, ok := builtins[spec.Command]; ok {
+				if hasBuiltinProvider(spec.Command) {
 					return spec.Command
 				}
 			}
@@ -613,7 +609,7 @@ func BuiltinFamily(name string, cityProviders map[string]ProviderSpec) string {
 		}
 	}
 	// Direct built-in match when there is no city-level shadowing provider.
-	if _, ok := builtins[name]; ok {
+	if hasBuiltinProvider(name) {
 		return name
 	}
 	return ""

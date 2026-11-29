@@ -1,6 +1,7 @@
 package builtin
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -563,5 +564,58 @@ func TestCodexPermissionModesUseApprovalPoliciesStockCodexAccepts(t *testing.T) 
 	const want = "--ask-for-approval on-request --sandbox read-only"
 	if got := codex.PermissionModes["suggest"]; got != want {
 		t.Errorf("PermissionModes[suggest] = %q, want %q", got, want)
+	}
+}
+
+func TestBuiltinProviderSingleLookupParityAndIsolation(t *testing.T) {
+	all := BuiltinProviders()
+	for name, want := range all {
+		got, ok := LookupProvider(name)
+		if !ok || !HasProvider(name) || !reflect.DeepEqual(got, want) {
+			t.Errorf("single builtin %q differs from catalog", name)
+			continue
+		}
+		if len(got.Args) > 0 {
+			got.Args[0] = "changed"
+		}
+		for key := range got.ProgramStatusEnv {
+			got.ProgramStatusEnv[key] = "changed"
+			break
+		}
+		fresh, _ := LookupProvider(name)
+		if !reflect.DeepEqual(fresh, want) {
+			t.Errorf("single builtin %q shares mutable data", name)
+		}
+	}
+	for _, name := range []string{"", "not-a-builtin", "CLAUDE"} {
+		if _, ok := LookupProvider(name); ok || HasProvider(name) {
+			t.Errorf("unexpected builtin %q", name)
+		}
+	}
+}
+
+func TestLookupProviderStartupDialogPointerIsolation(t *testing.T) {
+	for _, name := range []string{"kimi", "kiro", "opencode", "zcode"} {
+		t.Run(name, func(t *testing.T) {
+			a, ok := LookupProvider(name)
+			if !ok || a.AcceptStartupDialogs == nil {
+				t.Fatalf("%s: expected nonnil startup dialog policy", name)
+			}
+			b, _ := LookupProvider(name)
+			want := *a.AcceptStartupDialogs
+			// Restore even on failure so the pre-fix case cannot poison the catalog.
+			defer func() { *a.AcceptStartupDialogs = want }()
+			*a.AcceptStartupDialogs = !want
+			if b.AcceptStartupDialogs == nil || *b.AcceptStartupDialogs != want {
+				t.Errorf("%s: changing one result changed another", name)
+			}
+			catalog := BuiltinProviders()
+			if catalog[name].AcceptStartupDialogs == nil || *catalog[name].AcceptStartupDialogs != want {
+				t.Errorf("%s: changing one result changed the catalog", name)
+			}
+		})
+	}
+	if got := cloneBuiltinProviderSpec(BuiltinProviderSpec{}).AcceptStartupDialogs; got != nil {
+		t.Error("nil startup dialog policy became nonnil")
 	}
 }

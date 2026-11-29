@@ -552,7 +552,7 @@ func TestMacQualityPreservesOwnerTimeout(t *testing.T) {
 	if job.If != "needs.gate.outputs.run_smoke == 'true'" {
 		t.Fatalf("mac-quality routing = %q, want centralized smoke gate", job.If)
 	}
-	const want = "${{ github.repository_owner_id == '255961667' && 35 || 125 }}"
+	const want = "${{ github.repository_owner_id == '255961667' && 35 || 180 }}"
 	if job.TimeoutMinutes != want {
 		t.Errorf("mac-quality timeout = %q, want %q", job.TimeoutMinutes, want)
 	}

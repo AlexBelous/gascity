@@ -1024,6 +1024,21 @@ func BuiltinProviderOrder() []string {
 	return out
 }
 
+// LookupProvider reports one builtin definition as an independent copy.
+func LookupProvider(name string) (BuiltinProviderSpec, bool) {
+	spec, ok := builtinProviderSpecs[name]
+	if !ok {
+		return BuiltinProviderSpec{}, false
+	}
+	return cloneBuiltinProviderSpec(spec), true
+}
+
+// HasProvider reports membership without exposing the catalog.
+func HasProvider(name string) bool {
+	_, ok := builtinProviderSpecs[name]
+	return ok
+}
+
 // BuiltinProviders returns the canonical builtin worker provider definitions.
 //
 //nolint:revive // Mirrors the config boundary naming intentionally.
@@ -1079,6 +1094,9 @@ func newProfileIdentity(profile, family string) ProfileIdentity {
 }
 
 func cloneBuiltinProviderSpec(spec BuiltinProviderSpec) BuiltinProviderSpec {
+	if spec.AcceptStartupDialogs != nil {
+		spec.AcceptStartupDialogs = boolPtr(*spec.AcceptStartupDialogs)
+	}
 	spec.Args = cloneStrings(spec.Args)
 	spec.ProcessNames = cloneStrings(spec.ProcessNames)
 	spec.NotReadyMarkers = cloneStrings(spec.NotReadyMarkers)

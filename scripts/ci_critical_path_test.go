@@ -552,9 +552,29 @@ func TestMacQualityPreservesOwnerTimeout(t *testing.T) {
 	if job.If != "needs.gate.outputs.run_smoke == 'true'" {
 		t.Fatalf("mac-quality routing = %q, want centralized smoke gate", job.If)
 	}
-	const want = "${{ github.repository_owner_id == '255961667' && 35 || 60 }}"
+	const want = "${{ github.repository_owner_id == '255961667' && 35 || 90 }}"
 	if job.TimeoutMinutes != want {
 		t.Errorf("mac-quality timeout = %q, want %q", job.TimeoutMinutes, want)
+	}
+}
+
+func TestMacProcessPreservesShardBudget(t *testing.T) {
+	job := readCriticalPathWorkflow(t, "mac-regression.yml").Jobs["mac-cmd-gc-process"]
+	const want = "${{ (inputs.go_test_count || '1') != '1' && 90 || github.repository_owner_id != '255961667' && 90 || 20 }}"
+	if job.TimeoutMinutes != want {
+		t.Errorf("process timeout = %q, want %q", job.TimeoutMinutes, want)
+	}
+	if !slices.Equal(job.Strategy.Matrix.Shard, []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}) {
+		t.Errorf("process shards = %v, want all twelve", job.Strategy.Matrix.Shard)
+	}
+	found := false
+	for _, step := range job.Steps {
+		if strings.Contains(step.Run, "make test-cmd-gc-process-shard") {
+			found = strings.Contains(step.Run, "timeout=20m") && strings.Contains(step.Run, "timeout=80m") && strings.Contains(step.Run, "CMD_GC_PROCESS_TOTAL=12") && strings.Contains(step.Run, "CMD_GC_PROCESS_COUNT=")
+		}
+	}
+	if !found {
+		t.Error("process shard lost its count or 20m/80m inner timeout")
 	}
 }
 

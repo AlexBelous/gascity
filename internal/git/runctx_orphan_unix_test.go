@@ -166,6 +166,7 @@ func TestDefaultBranchCtx_PipeHeldAfterExitReturnsErrorNotMain(t *testing.T) {
 			start := time.Now()
 			branch, err := New(t.TempDir()).DefaultBranchCtx(ctx)
 			elapsed := time.Since(start)
+			t.Logf("DefaultBranchCtx before orphan readiness: branch=%q err=%v elapsed=%s", branch, err, elapsed)
 			pid := waitOrphanPid(t, pidCh)
 
 			if !errors.Is(err, exec.ErrWaitDelay) {

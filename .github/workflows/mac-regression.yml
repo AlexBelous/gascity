@@ -283,10 +283,15 @@ jobs:
           GOLANGCI_LINT_CACHE: ${{ github.workspace }}/.cache/golangci-lint
           LINT_FLAGS: ${{ github.repository_owner_id != '255961667' && '--verbose' || '' }}
           MAC_PROCESS_DIAGNOSTICS: ${{ github.repository_owner_id != '255961667' && '1' || '' }}
+          FORK_LINT: ${{ github.repository_owner_id != '255961667' && 'true' || 'false' }}
         run: |
           source .github/workflows/scripts/mac_process_sampler.sh
           mac_process_sampler_start
-          make lint-golangci
+          if [ "$FORK_LINT" = true ]; then
+            LINT_GOMEMLIMIT=4GiB GOMAXPROCS=1 make lint-golangci
+          else
+            make lint-golangci
+          fi
       - name: Format
         run: make fmt-check
       - name: Vet

@@ -718,7 +718,7 @@ jobs:
           read -r -a args <<<"$CMD"
           if [ "$FORK_REPO" = true ] && [ "$MODE" = local ] && [ "$LANE" = unit ]; then
             # Bounded experiment for the hosted fork; retain the full suite.
-            args+=(--jobs=2 --local_test_jobs=1)
+            args+=(--jobs=1 --local_test_jobs=1)
             cpu_count=$(nproc 2>/dev/null || :)
             case "$cpu_count" in ''|*[!0-9]*) cpu_count=unavailable ;; esac
             cgroup_rel=$(awk -F: '$1 == "0" && $2 == "" {print $3}' /proc/self/cgroup 2>/dev/null || :)
@@ -731,7 +731,7 @@ jobs:
             fi
             [[ "$cpu_max" =~ ^(max|[0-9]+)\ [0-9]+$ ]] || cpu_max=unavailable
             [[ "$memory_max" =~ ^(max|[0-9]+)$ ]] || memory_max=unavailable
-            printf 'fork-unit-limits jobs=2 local_test_jobs=1 available_cpus=%s cgroup_cpu_max=%s cgroup_memory_max=%s\n' "$cpu_count" "$cpu_max" "$memory_max"
+            printf 'fork-unit-limits jobs=1 local_test_jobs=1 available_cpus=%s cgroup_cpu_max=%s cgroup_memory_max=%s\n' "$cpu_count" "$cpu_max" "$memory_max"
           fi
           rc=0
           start=$(date +%s)

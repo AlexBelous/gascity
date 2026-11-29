@@ -2872,6 +2872,7 @@ go_test(
         "//internal/webhookmatch",
         "//internal/workdir",
         "//internal/worker",
+        "//internal/worker/transcript",
         "//internal/worker/workertest",
         "//internal/workladder",
         "//internal/workspacesvc",

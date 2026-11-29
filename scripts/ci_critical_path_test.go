@@ -552,7 +552,7 @@ func TestMacQualityPreservesOwnerTimeout(t *testing.T) {
 	if job.If != "needs.gate.outputs.run_smoke == 'true'" {
 		t.Fatalf("mac-quality routing = %q, want centralized smoke gate", job.If)
 	}
-	const want = "${{ github.repository_owner_id == '255961667' && 35 || 90 }}"
+	const want = "${{ github.repository_owner_id == '255961667' && 35 || 125 }}"
 	if job.TimeoutMinutes != want {
 		t.Errorf("mac-quality timeout = %q, want %q", job.TimeoutMinutes, want)
 	}
@@ -560,7 +560,7 @@ func TestMacQualityPreservesOwnerTimeout(t *testing.T) {
 
 func TestMacProcessPreservesShardBudget(t *testing.T) {
 	job := readCriticalPathWorkflow(t, "mac-regression.yml").Jobs["mac-cmd-gc-process"]
-	const want = "${{ (inputs.go_test_count || '1') != '1' && 90 || github.repository_owner_id != '255961667' && 90 || 20 }}"
+	const want = "${{ (inputs.go_test_count || '1') != '1' && 90 || github.repository_owner_id != '255961667' && 120 || 20 }}"
 	if job.TimeoutMinutes != want {
 		t.Errorf("process timeout = %q, want %q", job.TimeoutMinutes, want)
 	}
@@ -575,6 +575,25 @@ func TestMacProcessPreservesShardBudget(t *testing.T) {
 	}
 	if !found {
 		t.Error("process shard lost its count or 20m/80m inner timeout")
+	}
+}
+
+func TestBazelForkLocalUnitTimeoutScope(t *testing.T) {
+	var wf struct {
+		Jobs map[string]struct {
+			TimeoutMinutes string `yaml:"timeout-minutes"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal([]byte(readFile(t, repoRoot(t), ".github/workflows/bazel.yml")), &wf); err != nil {
+		t.Fatal(err)
+	}
+	job, ok := wf.Jobs["lane"]
+	if !ok {
+		t.Fatal("Bazel lane job is missing")
+	}
+	const want = "${{ github.repository_owner_id != '255961667' && needs.rbe.outputs.mode == 'local' && matrix.lane == 'unit' && 120 || 90 }}"
+	if job.TimeoutMinutes != want {
+		t.Errorf("Bazel lane timeout = %q, want %q", job.TimeoutMinutes, want)
 	}
 }
 

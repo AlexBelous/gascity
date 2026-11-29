@@ -354,6 +354,11 @@ func envFingerprintInclude(key string) bool {
 	return envFingerprintAllow[key]
 }
 
+// EnvKeyInFingerprint reports whether an Env key contributes to the config fingerprint.
+func EnvKeyInFingerprint(key string) bool {
+	return envFingerprintInclude(key)
+}
+
 // hashCoreFields writes all config fields except SessionLive to the hash.
 func hashCoreFields(h hash.Hash, cfg Config) {
 	hashCoreFieldsExtra(h, cfg, restartFingerprintExtra(cfg.FingerprintExtra))

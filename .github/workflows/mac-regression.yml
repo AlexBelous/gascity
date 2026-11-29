@@ -239,7 +239,7 @@ jobs:
     if: needs.gate.outputs.run_smoke == 'true'
     runs-on: ${{ needs.runner-policy.outputs.runner_macos }}
     # Hosted fork Macs require extra time for setup and cold builds.
-    timeout-minutes: ${{ github.repository_owner_id == '255961667' && 35 || 90 }}
+    timeout-minutes: ${{ github.repository_owner_id == '255961667' && 35 || 125 }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
         with:
@@ -288,7 +288,11 @@ jobs:
           source .github/workflows/scripts/mac_process_sampler.sh
           mac_process_sampler_start
           if [ "$FORK_LINT" = true ]; then
-            LINT_GOMEMLIMIT=4GiB GOMAXPROCS=1 make lint-golangci
+            date -u '+fork-lint start utc=%Y-%m-%dT%H:%M:%SZ' || :
+            lint_rc=0
+            LINT_GOMEMLIMIT=4GiB GOMAXPROCS=1 make lint-golangci || lint_rc=$?
+            date -u "+fork-lint end utc=%Y-%m-%dT%H:%M:%SZ exit=$lint_rc" || :
+            exit "$lint_rc"
           else
             make lint-golangci
           fi
@@ -406,7 +410,7 @@ jobs:
     runs-on: ${{ needs.runner-policy.outputs.runner_macos }}
     # GitHub-hosted fork Macs need extra time for cold compilation/setup;
     # the test's own 20m limit stays unchanged. Soaks retain 90m.
-    timeout-minutes: ${{ (inputs.go_test_count || '1') != '1' && 90 || github.repository_owner_id != '255961667' && 90 || 20 }}
+    timeout-minutes: ${{ (inputs.go_test_count || '1') != '1' && 90 || github.repository_owner_id != '255961667' && 120 || 20 }}
     strategy:
       fail-fast: false
       matrix:

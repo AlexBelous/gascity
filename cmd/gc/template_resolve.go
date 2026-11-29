@@ -612,6 +612,9 @@ func resolveTemplate(p *agentBuildParams, cfgAgent *config.Agent, qualifiedName 
 				if envName == "" {
 					return TemplateParams{}, fmt.Errorf("agent %q upstream %q sets %s, but its harness %q declares no upstream_env.%s binding (set %s_env on the upstream, or upstream_env.%s on the harness)", qualifiedName, upstreamName, r.field, resolvedProviderName(resolved), r.field, r.field, r.field)
 				}
+				if r.field != "base_url" && (runtime.EnvKeyInFingerprint(envName) || envName == "CLAUDE_CONFIG_DIR") {
+					return TemplateParams{}, fmt.Errorf("agent %q upstream %q: %s targets an environment variable reserved for non-credential use", qualifiedName, upstreamName, r.field)
+				}
 				env[envName] = processenv.ExpandSessionEnvValue(r.value)
 			}
 		}

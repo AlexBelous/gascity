@@ -473,7 +473,7 @@ jobs:
     # critical lanes (ga-vnycm2.12). A fork repository's own CI (mode local)
     # has no Blacksmith: Ubuntu 24.04 matches the pinned native toolchain.
     runs-on: ${{ github.repository_owner_id != '255961667' && 'ubuntu-24.04' || (matrix.lane == 'unit' || matrix.lane == 'acceptance') && 'blacksmith-8vcpu-ubuntu-2404' || 'blacksmith-4vcpu-ubuntu-2404' }}
-    timeout-minutes: 90
+    timeout-minutes: ${{ github.repository_owner_id != '255961667' && needs.rbe.outputs.mode == 'local' && matrix.lane == 'unit' && 120 || 90 }}
     permissions:
       contents: read
       issues: read # worker-env drift issues (tools/rbe/worker-env-drift)
@@ -765,11 +765,17 @@ jobs:
             ) & monitor_pid=$!
           fi
           trap stop_monitor EXIT
+          if [ "$FORK_REPO" = true ] && [ "$MODE" = local ] && [ "$LANE" = unit ]; then
+            date -u '+fork-unit-command start utc=%Y-%m-%dT%H:%M:%SZ' || :
+          fi
           bazel "${args[@]}" \
             --profile="$RUNNER_TEMP/bazel-profile.json" \
             --build_event_json_file="$RUNNER_TEMP/bazel-bep.json" \
             --execution_log_compact_file="$RUNNER_TEMP/bazel-exec.log.zst" \
             --experimental_build_event_upload_strategy=local || rc=$?
+          if [ "$FORK_REPO" = true ] && [ "$MODE" = local ] && [ "$LANE" = unit ]; then
+            date -u "+fork-unit-command end utc=%Y-%m-%dT%H:%M:%SZ exit=$rc" || :
+          fi
           stop_monitor
           trap - EXIT
           echo "bazel / $LANE: exit $rc, $(( $(date +%s) - start ))s wall, mode $MODE" | tee -a "$GITHUB_STEP_SUMMARY"

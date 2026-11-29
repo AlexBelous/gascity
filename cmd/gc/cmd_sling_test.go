@@ -1256,6 +1256,7 @@ func TestDoSlingNudgePoolBeadDerivedSession(t *testing.T) {
 
 	deps, stdout, stderr := testDeps(cfg, sp, runner.run)
 	deps.CityPath = t.TempDir()
+	cleanupManagedDoltTestCity(t, deps.CityPath)
 	if _, err := deps.Store.Create(beads.Bead{
 		Title:  "gascity/workflows.ollama-claude-3",
 		Type:   sessionBeadType,
@@ -4262,6 +4263,7 @@ func TestDoSlingBatchNudgeOnceAfterAll(t *testing.T) {
 
 	deps, stdout, stderr := testDeps(cfg, sp, runner.run)
 	deps.CityPath = t.TempDir()
+	cleanupManagedDoltTestCity(t, deps.CityPath)
 	prev := startNudgePoller
 	startNudgePoller = func(_, _, _ string) error { return nil }
 	t.Cleanup(func() { startNudgePoller = prev })

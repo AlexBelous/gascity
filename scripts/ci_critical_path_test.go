@@ -559,7 +559,7 @@ func TestMacQualityPreservesOwnerTimeout(t *testing.T) {
 	if job.If != "needs.gate.outputs.run_smoke == 'true'" {
 		t.Fatalf("mac-quality routing = %q, want centralized smoke gate", job.If)
 	}
-	const want = "${{ github.repository_owner_id == '255961667' && 35 || 210 }}"
+	const want = "${{ github.repository_owner_id == '255961667' && 35 || 350 }}"
 	if job.TimeoutMinutes != want {
 		t.Errorf("mac-quality timeout = %q, want %q", job.TimeoutMinutes, want)
 	}
@@ -643,7 +643,7 @@ case "$LINT_FLAGS" in *--enable-only=staticcheck,unused*) exit "$A_RC";; *--disa
 
 func TestMacProcessPreservesShardBudget(t *testing.T) {
 	job := readCriticalPathWorkflow(t, "mac-regression.yml").Jobs["mac-cmd-gc-process"]
-	const want = "${{ (inputs.go_test_count || '1') != '1' && 90 || github.repository_owner_id != '255961667' && matrix.shard == 6 && 180 || github.repository_owner_id != '255961667' && 120 || 20 }}"
+	const want = "${{ (inputs.go_test_count || '1') != '1' && 90 || github.repository_owner_id != '255961667' && 180 || 20 }}"
 	if job.TimeoutMinutes != want {
 		t.Errorf("process timeout = %q, want %q", job.TimeoutMinutes, want)
 	}

@@ -239,7 +239,7 @@ jobs:
     if: needs.gate.outputs.run_smoke == 'true'
     runs-on: ${{ needs.runner-policy.outputs.runner_macos }}
     # Hosted fork Macs require extra time for setup and cold builds.
-    timeout-minutes: ${{ github.repository_owner_id == '255961667' && 35 || 210 }}
+    timeout-minutes: ${{ github.repository_owner_id == '255961667' && 35 || 350 }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
         with:
@@ -415,7 +415,7 @@ jobs:
     runs-on: ${{ needs.runner-policy.outputs.runner_macos }}
     # GitHub-hosted fork Macs need extra time for cold compilation/setup;
     # the test's own 20m limit stays unchanged. Soaks retain 90m.
-    timeout-minutes: ${{ (inputs.go_test_count || '1') != '1' && 90 || github.repository_owner_id != '255961667' && matrix.shard == 6 && 180 || github.repository_owner_id != '255961667' && 120 || 20 }}
+    timeout-minutes: ${{ (inputs.go_test_count || '1') != '1' && 90 || github.repository_owner_id != '255961667' && 180 || 20 }}
     strategy:
       fail-fast: false
       matrix:

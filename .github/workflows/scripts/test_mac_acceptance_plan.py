@@ -69,9 +69,9 @@ class PlanTest(unittest.TestCase):
         script = "# Fail closed: every tier" + block + '          exit "$fail"'
         with tempfile.TemporaryDirectory() as tmp:
             base = os.environ.copy()
-            base.update({"RUN_SMOKE": "true", "RUN_FULL": "false", "RUN_REVIEW_FORMULAS": "false", "QUALITY": "success", "UNIT": "success", "CMD_GC": "success", "ACCEPTANCE_PLAN": "success", "ACCEPTANCE_FORK": "success", "ACCEPTANCE_CONTRACTS": "success", "UNIT_PLAN": "success", "UNIT_FORK": "success", "REPOSITORY_OWNER_ID": "1", "REASON": "fixture", "GITHUB_STEP_SUMMARY": str(pathlib.Path(tmp) / "summary")})
+            base.update({"RUN_SMOKE": "true", "RUN_FULL": "false", "RUN_REVIEW_FORMULAS": "false", "QUALITY": "success", "QUALITY_FORK_A": "success", "QUALITY_FORK_B": "success", "QUALITY_FORK_POST": "success", "UNIT": "success", "CMD_GC": "success", "ACCEPTANCE_PLAN": "success", "ACCEPTANCE_FORK": "success", "ACCEPTANCE_CONTRACTS": "success", "UNIT_PLAN": "success", "UNIT_FORK": "success", "REPOSITORY_OWNER_ID": "1", "REASON": "fixture", "GITHUB_STEP_SUMMARY": str(pathlib.Path(tmp) / "summary")})
             self.assertEqual(subprocess.run(["bash", "-c", script], env=base, capture_output=True).returncode, 0)
-            for key in ("ACCEPTANCE_PLAN", "ACCEPTANCE_FORK", "ACCEPTANCE_CONTRACTS", "UNIT_PLAN", "UNIT_FORK"):
+            for key in ("QUALITY_FORK_A", "QUALITY_FORK_B", "QUALITY_FORK_POST", "ACCEPTANCE_PLAN", "ACCEPTANCE_FORK", "ACCEPTANCE_CONTRACTS", "UNIT_PLAN", "UNIT_FORK"):
                 for result in ("skipped", "cancelled", "failure", ""):
                     env = dict(base, **{key: result})
                     self.assertNotEqual(subprocess.run(["bash", "-c", script], env=env, capture_output=True).returncode, 0, (key, result))

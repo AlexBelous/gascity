@@ -689,6 +689,31 @@ func TestRBEWorkerEnvCanaryWorkflow(t *testing.T) {
 	}
 }
 
+// Only commands at the start of a shell line count, with the optional
+// workflow timeout runner immediately before bazel.
+var workerEnvBazelCommand = regexp.MustCompile(`(?m)^[\t ]*(?:"\$\{runner\[@\]\}"[\t ]+)?bazel[\t ]+(?:"\$\{args\[@\]\}"(?:[\t ]|$)|coverage(?:[\t ]|$))`)
+
+func TestWorkerEnvBazelCommandRecognition(t *testing.T) {
+	for _, tc := range []struct {
+		command string
+		want    bool
+	}{
+		{`bazel "${args[@]}" \`, true},
+		{`  "${runner[@]}" bazel "${args[@]}" \`, true},
+		{`bazel coverage --config=ci`, true},
+		{`echo bazel "${args[@]}"`, false},
+		{`# bazel coverage --config=ci`, false},
+		{`other bazel "${args[@]}"`, false},
+		{`"${other[@]}" bazel "${args[@]}"`, false},
+		{`bazel info output_base`, false},
+		{`bazel coverage_extra`, false},
+	} {
+		if got := workerEnvBazelCommand.MatchString(tc.command); got != tc.want {
+			t.Errorf("command %q: got %v, want %v", tc.command, got, tc.want)
+		}
+	}
+}
+
 // TestBazelMultiLaneWorkerEnvPreflight: bazel.yml's remote jobs ask the
 // worker-env preflight before any remote bazel run. The lane job asks
 // before setup-bazel (no rbe-fork certificate for a run that would only
@@ -701,7 +726,7 @@ func TestBazelMultiLaneWorkerEnvPreflight(t *testing.T) {
 		skip      = "steps.worker-env.outputs.pin-moved != 'true'"
 		preflight = rbeWorkerEnvDrift + ` preflight "$RUNNER_TEMP/worker-env-base.bazel" "$RUNNER_TEMP/worker-env-changed"`
 	)
-	bazelRun := regexp.MustCompile(`(?m)^\s*bazel ("\$\{args\[@\]\}"|coverage )`)
+	bazelRun := workerEnvBazelCommand
 	wf := parseWorkflow(t, bazelMultiLaneWorkflow)
 	for _, id := range []string{"lane", "coverage"} {
 		t.Run(id, func(t *testing.T) {

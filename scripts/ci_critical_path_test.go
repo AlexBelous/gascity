@@ -565,14 +565,80 @@ func TestMacQualityPreservesOwnerTimeout(t *testing.T) {
 	}
 	for _, step := range job.Steps {
 		if step.Name == "Lint" {
-			const fork = `GL_DEBUG=goanalysis LINT_FLAGS="$LINT_FLAGS --concurrency=2" LINT_GOMEMLIMIT=4GiB GOMAXPROCS=1 make lint-golangci || lint_rc=$?`
-			if !strings.Contains(step.Run, fork) || !strings.Contains(step.Run, "else\n  make lint-golangci\nfi") {
+			const passA = `GL_DEBUG=goanalysis LINT_FLAGS="$LINT_FLAGS --concurrency=2 --enable-only=staticcheck,unused" LINT_GOMEMLIMIT=4GiB GOMAXPROCS=1 make lint-golangci || pass_rc=$?`
+			const passB = `GL_DEBUG=goanalysis LINT_FLAGS="$LINT_FLAGS --concurrency=2 --disable=staticcheck,unused" LINT_GOMEMLIMIT=4GiB GOMAXPROCS=1 make lint-golangci || pass_rc=$?`
+			if !strings.Contains(step.Run, passA) || !strings.Contains(step.Run, passB) || !strings.Contains(step.Run, "else\n  make lint-golangci\nfi") {
 				t.Errorf("lint owner commands changed: %s", step.Run)
 			}
 			return
 		}
 	}
 	t.Error("mac-quality Lint step missing")
+}
+
+// TestMacQualityForkLintPasses exercises the workflow shell with fake make.
+func TestMacQualityForkLintPasses(t *testing.T) {
+	job := readCriticalPathWorkflow(t, "mac-regression.yml").Jobs["mac-quality"]
+	var script string
+	for _, step := range job.Steps {
+		if step.Name == "Lint" {
+			script = step.Run
+		}
+	}
+	if script == "" {
+		t.Fatal("missing Lint step")
+	}
+	for _, tc := range []struct {
+		name, fork, a, b string
+		want             int
+	}{
+		{"fork success", "true", "0", "0", 0},
+		{"first failure", "true", "7", "9", 7},
+		{"second failure", "true", "0", "9", 9},
+		{"first timeout", "true", "124", "0", 124},
+		{"second killed", "true", "0", "137", 137},
+		{"canonical", "false", "7", "9", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newGoTestShardFixture(t)
+			dir := f.tmpDir
+			sampler := filepath.Join(dir, ".github", "workflows", "scripts")
+			if err := os.MkdirAll(sampler, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(sampler, "mac_process_sampler.sh"), []byte("mac_process_sampler_start() { :; }\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			fake := `#!/bin/sh
+printf '%s|%s|%s|%s|%s\n' "$*" "$LINT_FLAGS" "$GL_DEBUG" "$LINT_GOMEMLIMIT" "$GOMAXPROCS" >> "$CAPTURE"
+case "$LINT_FLAGS" in *--enable-only=staticcheck,unused*) exit "$A_RC";; *--disable=staticcheck,unused*) exit "$B_RC";; *) exit 0;; esac
+`
+			if err := os.WriteFile(filepath.Join(f.binDir, "make"), []byte(fake), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			capture := filepath.Join(dir, "lint-calls")
+			env := map[string]string{"PATH": f.binDir + ":" + os.Getenv("PATH"), "CAPTURE": capture, "FORK_LINT": tc.fork, "LINT_FLAGS": "--verbose", "GL_DEBUG": "", "LINT_GOMEMLIMIT": "", "GOMAXPROCS": "", "A_RC": tc.a, "B_RC": tc.b}
+			out, err := runWorkflowStepScript(t, dir, script, env)
+			if got := exitCode(err); got != tc.want {
+				t.Fatalf("exit %d want %d: %s", got, tc.want, out)
+			}
+			data, err := os.ReadFile(capture)
+			if err != nil {
+				t.Fatal(err)
+			}
+			lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+			if tc.fork == "false" {
+				if len(lines) != 1 || lines[0] != "lint-golangci|--verbose|||" {
+					t.Errorf("canonical calls: %q", lines)
+				}
+				return
+			}
+			want := []string{"lint-golangci|--verbose --concurrency=2 --enable-only=staticcheck,unused|goanalysis|4GiB|1", "lint-golangci|--verbose --concurrency=2 --disable=staticcheck,unused|goanalysis|4GiB|1"}
+			if !slices.Equal(lines, want) {
+				t.Errorf("fork calls %q, want %q", lines, want)
+			}
+		})
+	}
 }
 
 func TestMacProcessPreservesShardBudget(t *testing.T) {
@@ -1182,7 +1248,7 @@ func TestBazelForkUnitCommandScope(t *testing.T) {
 			dir := t.TempDir()
 			capture := filepath.Join(dir, "capture")
 			bin := filepath.Join(dir, "bin")
-			if err := os.Mkdir(bin, 0700); err != nil {
+			if err := os.Mkdir(bin, 0o700); err != nil {
 				t.Fatal(err)
 			}
 			fakeBazel := `#!/bin/sh
@@ -1196,7 +1262,7 @@ if [ "$1" = --signal=KILL ]; then shift 2; else shift 3; fi
 exec "$@"
 `
 			for name, body := range map[string]string{"bazel": fakeBazel, "timeout": fakeTimeout} {
-				if err := os.WriteFile(filepath.Join(bin, name), []byte(body), 0700); err != nil {
+				if err := os.WriteFile(filepath.Join(bin, name), []byte(body), 0o700); err != nil {
 					t.Fatal(err)
 				}
 			}

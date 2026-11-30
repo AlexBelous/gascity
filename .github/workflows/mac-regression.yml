@@ -290,7 +290,12 @@ jobs:
           if [ "$FORK_LINT" = true ]; then
             date -u '+fork-lint start utc=%Y-%m-%dT%H:%M:%SZ' || :
             lint_rc=0
-            GL_DEBUG=goanalysis LINT_FLAGS="$LINT_FLAGS --concurrency=2" LINT_GOMEMLIMIT=4GiB GOMAXPROCS=1 make lint-golangci || lint_rc=$?
+            pass_rc=0
+            GL_DEBUG=goanalysis LINT_FLAGS="$LINT_FLAGS --concurrency=2 --enable-only=staticcheck,unused" LINT_GOMEMLIMIT=4GiB GOMAXPROCS=1 make lint-golangci || pass_rc=$?
+            if [ "$lint_rc" -eq 0 ]; then lint_rc=$pass_rc; fi
+            pass_rc=0
+            GL_DEBUG=goanalysis LINT_FLAGS="$LINT_FLAGS --concurrency=2 --disable=staticcheck,unused" LINT_GOMEMLIMIT=4GiB GOMAXPROCS=1 make lint-golangci || pass_rc=$?
+            if [ "$lint_rc" -eq 0 ]; then lint_rc=$pass_rc; fi
             date -u "+fork-lint end utc=%Y-%m-%dT%H:%M:%SZ exit=$lint_rc" || :
             exit "$lint_rc"
           else

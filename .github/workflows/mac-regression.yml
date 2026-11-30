@@ -236,7 +236,7 @@ jobs:
     needs:
       - runner-policy
       - gate
-    if: needs.gate.outputs.run_smoke == 'true'
+    if: needs.gate.outputs.run_smoke == 'true' && github.repository_owner_id == '255961667'
     runs-on: ${{ needs.runner-policy.outputs.runner_macos }}
     # Hosted fork Macs require extra time for setup and cold builds.
     timeout-minutes: ${{ github.repository_owner_id == '255961667' && 35 || 350 }}
@@ -301,6 +301,166 @@ jobs:
           else
             make lint-golangci
           fi
+      - name: Format
+        run: make fmt-check
+      - name: Vet
+        run: make vet-go
+      - name: Docs
+        run: make check-docs-go
+
+  # Fork-only: sequential jobs avoid one shared wall-clock deadline. Their
+  # exact-key cache is restore-only so neither partial pass can publish it.
+  mac-quality-fork-a:
+    name: Mac / quality / fork pass A
+    needs: [runner-policy, gate]
+    if: needs.gate.outputs.run_smoke == 'true' && github.repository_owner_id != '255961667'
+    runs-on: ${{ needs.runner-policy.outputs.runner_macos }}
+    timeout-minutes: 350
+    outputs:
+      lint_failed: ${{ steps.fork-lint.outputs.lint_failed }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          repository: ${{ inputs.head_repo || github.repository }}
+          ref: ${{ inputs.head_sha || github.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup-gascity-macos
+        with:
+          dolt-version: ${{ env.DOLT_VERSION }}
+          bd-version: ${{ env.BD_VERSION }}
+          install-claude-cli: "false"
+      - name: Install tools
+        run: make install-tools
+      - name: Get golangci-lint + Go toolchain versions for cache key
+        id: glint-version
+        run: |
+          version=$(grep -m1 '^GOLANGCI_LINT_VERSION := ' Makefile | awk '{print $3}')
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          # staticcheck (bundled in golangci-lint) caches type/CFG facts whose
+          # validity depends on the Go toolchain it was built with. Keying the
+          # cache on GOVERSION prevents a cache populated under one Go toolchain
+          # from being replayed under another, which produced a stale-fact
+          # SA5011 false-positive flood on main (ga-v7x9vk).
+          echo "goversion=$(go env GOVERSION)" >> "$GITHUB_OUTPUT"
+      - name: Restore golangci-lint cache (read only)
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: .cache/golangci-lint
+          # Exact-key-only restore (no restore-keys fallback): a broad prefix
+          # let a partial/incompatible cache (missing testing.T.Fatal no-return
+          # facts) be inherited across differing keys and re-saved forward,
+          # repeatedly re-poisoning the cache with a SA5011 false-positive
+          # storm (ga-35qn7i, ga-v7x9vk, ga-l14mnf, ga-ndx34y). A miss now
+          # forces a fully fresh, never-poisoned recompute.
+          key: ${{ runner.os }}-golangci-lint-${{ steps.glint-version.outputs.version }}-${{ steps.glint-version.outputs.goversion }}-${{ hashFiles('go.sum', '.golangci.yml') }}
+      - name: Fork lint A
+        id: fork-lint
+        env:
+          GOLANGCI_LINT_CACHE: ${{ github.workspace }}/.cache/golangci-lint
+          LINT_FLAGS: --verbose
+          MAC_PROCESS_DIAGNOSTICS: '1'
+        run: |
+          source .github/workflows/scripts/mac_process_sampler.sh
+          mac_process_sampler_start
+          lint_rc=0
+          GL_DEBUG=goanalysis LINT_FLAGS="$LINT_FLAGS --concurrency=2 --enable-only=staticcheck,unused" LINT_GOMEMLIMIT=4GiB GOMAXPROCS=1 make lint-golangci || lint_rc=$?
+          if [ "$lint_rc" -ne 0 ]; then
+            echo "lint_failed=true" >> "$GITHUB_OUTPUT"
+          fi
+          exit "$lint_rc"
+
+  mac-quality-fork-b:
+    name: Mac / quality / fork pass B
+    needs: [runner-policy, gate, mac-quality-fork-a]
+    if: ${{ always() && !cancelled() && needs.runner-policy.result == 'success' && needs.gate.result == 'success' && needs.gate.outputs.run_smoke == 'true' && github.repository_owner_id != '255961667' && (needs.mac-quality-fork-a.result == 'success' || (needs.mac-quality-fork-a.result == 'failure' && needs.mac-quality-fork-a.outputs.lint_failed == 'true')) }}
+    runs-on: ${{ needs.runner-policy.outputs.runner_macos }}
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          repository: ${{ inputs.head_repo || github.repository }}
+          ref: ${{ inputs.head_sha || github.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup-gascity-macos
+        with:
+          dolt-version: ${{ env.DOLT_VERSION }}
+          bd-version: ${{ env.BD_VERSION }}
+          install-claude-cli: "false"
+      - name: Install tools
+        run: make install-tools
+      - name: Get golangci-lint + Go toolchain versions for cache key
+        id: glint-version
+        run: |
+          version=$(grep -m1 '^GOLANGCI_LINT_VERSION := ' Makefile | awk '{print $3}')
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          # staticcheck (bundled in golangci-lint) caches type/CFG facts whose
+          # validity depends on the Go toolchain it was built with. Keying the
+          # cache on GOVERSION prevents a cache populated under one Go toolchain
+          # from being replayed under another, which produced a stale-fact
+          # SA5011 false-positive flood on main (ga-v7x9vk).
+          echo "goversion=$(go env GOVERSION)" >> "$GITHUB_OUTPUT"
+      - name: Restore golangci-lint cache (read only)
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: .cache/golangci-lint
+          # Exact-key-only restore (no restore-keys fallback): a broad prefix
+          # let a partial/incompatible cache (missing testing.T.Fatal no-return
+          # facts) be inherited across differing keys and re-saved forward,
+          # repeatedly re-poisoning the cache with a SA5011 false-positive
+          # storm (ga-35qn7i, ga-v7x9vk, ga-l14mnf, ga-ndx34y). A miss now
+          # forces a fully fresh, never-poisoned recompute.
+          key: ${{ runner.os }}-golangci-lint-${{ steps.glint-version.outputs.version }}-${{ steps.glint-version.outputs.goversion }}-${{ hashFiles('go.sum', '.golangci.yml') }}
+      - name: Fork lint B
+        env:
+          GOLANGCI_LINT_CACHE: ${{ github.workspace }}/.cache/golangci-lint
+          LINT_FLAGS: --verbose
+          MAC_PROCESS_DIAGNOSTICS: '1'
+        run: |
+          source .github/workflows/scripts/mac_process_sampler.sh
+          mac_process_sampler_start
+          GL_DEBUG=goanalysis LINT_FLAGS="$LINT_FLAGS --concurrency=2 --disable=staticcheck,unused" LINT_GOMEMLIMIT=4GiB GOMAXPROCS=1 make lint-golangci
+
+  mac-quality-fork-post:
+    name: Mac / quality / fork format, vet, docs
+    needs: [runner-policy, gate, mac-quality-fork-a, mac-quality-fork-b]
+    if: needs.gate.outputs.run_smoke == 'true' && github.repository_owner_id != '255961667' && needs.mac-quality-fork-a.result == 'success' && needs.mac-quality-fork-b.result == 'success'
+    runs-on: ${{ needs.runner-policy.outputs.runner_macos }}
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          repository: ${{ inputs.head_repo || github.repository }}
+          ref: ${{ inputs.head_sha || github.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup-gascity-macos
+        with:
+          dolt-version: ${{ env.DOLT_VERSION }}
+          bd-version: ${{ env.BD_VERSION }}
+          install-claude-cli: "false"
+      - name: Install tools
+        run: make install-tools
+      - name: Get golangci-lint + Go toolchain versions for cache key
+        id: glint-version
+        run: |
+          version=$(grep -m1 '^GOLANGCI_LINT_VERSION := ' Makefile | awk '{print $3}')
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          # staticcheck (bundled in golangci-lint) caches type/CFG facts whose
+          # validity depends on the Go toolchain it was built with. Keying the
+          # cache on GOVERSION prevents a cache populated under one Go toolchain
+          # from being replayed under another, which produced a stale-fact
+          # SA5011 false-positive flood on main (ga-v7x9vk).
+          echo "goversion=$(go env GOVERSION)" >> "$GITHUB_OUTPUT"
+      - name: Restore golangci-lint cache (read only)
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: .cache/golangci-lint
+          # Exact-key-only restore (no restore-keys fallback): a broad prefix
+          # let a partial/incompatible cache (missing testing.T.Fatal no-return
+          # facts) be inherited across differing keys and re-saved forward,
+          # repeatedly re-poisoning the cache with a SA5011 false-positive
+          # storm (ga-35qn7i, ga-v7x9vk, ga-l14mnf, ga-ndx34y). A miss now
+          # forces a fully fresh, never-poisoned recompute.
+          key: ${{ runner.os }}-golangci-lint-${{ steps.glint-version.outputs.version }}-${{ steps.glint-version.outputs.goversion }}-${{ hashFiles('go.sum', '.golangci.yml') }}
       - name: Format
         run: make fmt-check
       - name: Vet
@@ -840,6 +1000,9 @@ jobs:
       - runner-policy
       - gate
       - mac-quality
+      - mac-quality-fork-a
+      - mac-quality-fork-b
+      - mac-quality-fork-post
       - mac-unit
       - mac-unit-plan
       - mac-unit-fork
@@ -863,6 +1026,9 @@ jobs:
           RUN_REVIEW_FORMULAS: ${{ needs.gate.outputs.run_review_formulas }}
           REASON: ${{ needs.gate.outputs.reason }}
           QUALITY: ${{ needs.mac-quality.result }}
+          QUALITY_FORK_A: ${{ needs.mac-quality-fork-a.result }}
+          QUALITY_FORK_B: ${{ needs.mac-quality-fork-b.result }}
+          QUALITY_FORK_POST: ${{ needs.mac-quality-fork-post.result }}
           UNIT: ${{ needs.mac-unit.result }}
           UNIT_PLAN: ${{ needs.mac-unit-plan.result }}
           UNIT_FORK: ${{ needs.mac-unit-fork.result }}
@@ -907,11 +1073,11 @@ jobs:
           # skipped, cancelled, failure, or no result at all fails the run.
           required=()
           if [[ "${RUN_SMOKE}" == "true" ]]; then
-            required+=("Mac / quality=${QUALITY}" "Mac / cmd-gc process=${CMD_GC}")
+            required+=("Mac / cmd-gc process=${CMD_GC}")
             if [[ "$REPOSITORY_OWNER_ID" == "255961667" ]]; then
-              required+=("Mac / make test-mac=${UNIT}" "Mac / acceptance (Tier A)=${ACCEPTANCE}")
+              required+=("Mac / quality=${QUALITY}" "Mac / make test-mac=${UNIT}" "Mac / acceptance (Tier A)=${ACCEPTANCE}")
             else
-              required+=("Mac / unit inventory=${UNIT_PLAN}" "Mac / unit packages=${UNIT_FORK}" "Mac / acceptance inventory=${ACCEPTANCE_PLAN}" "Mac / acceptance slices=${ACCEPTANCE_FORK}" "Mac / acceptance contracts=${ACCEPTANCE_CONTRACTS}")
+              required+=("Mac / quality fork A=${QUALITY_FORK_A}" "Mac / quality fork B=${QUALITY_FORK_B}" "Mac / quality fork post=${QUALITY_FORK_POST}" "Mac / unit inventory=${UNIT_PLAN}" "Mac / unit packages=${UNIT_FORK}" "Mac / acceptance inventory=${ACCEPTANCE_PLAN}" "Mac / acceptance slices=${ACCEPTANCE_FORK}" "Mac / acceptance contracts=${ACCEPTANCE_CONTRACTS}")
             fi
           fi
           if [[ "${RUN_FULL}" == "true" ]]; then

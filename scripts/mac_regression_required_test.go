@@ -218,8 +218,8 @@ func TestMacRegressionSummaryFailsClosed(t *testing.T) {
 			env  map[string]string
 			pass bool
 		}{name: "canonical acceptance " + result, env: run(true, false, false, map[string]string{"ACCEPTANCE": result})})
-		for _, tier := range []string{"ACCEPTANCE_PLAN", "ACCEPTANCE_FORK", "ACCEPTANCE_CONTRACTS", "UNIT_PLAN", "UNIT_FORK"} {
-			fork := map[string]string{"REPOSITORY_OWNER_ID": "1", "ACCEPTANCE_PLAN": "success", "ACCEPTANCE_FORK": "success", "ACCEPTANCE_CONTRACTS": "success", "UNIT_PLAN": "success", "UNIT_FORK": "success"}
+		for _, tier := range []string{"ACCEPTANCE_PLAN", "ACCEPTANCE_FORK", "ACCEPTANCE_CONTRACTS", "UNIT_PLAN", "UNIT_FORK", "QUALITY_FORK_A", "QUALITY_FORK_B", "QUALITY_FORK_POST"} {
+			fork := map[string]string{"REPOSITORY_OWNER_ID": "1", "ACCEPTANCE_PLAN": "success", "ACCEPTANCE_FORK": "success", "ACCEPTANCE_CONTRACTS": "success", "UNIT_PLAN": "success", "UNIT_FORK": "success", "QUALITY_FORK_A": "success", "QUALITY_FORK_B": "success", "QUALITY_FORK_POST": "success"}
 			fork[tier] = result
 			cases = append(cases, struct {
 				name string
@@ -236,7 +236,7 @@ func TestMacRegressionSummaryFailsClosed(t *testing.T) {
 		pass bool
 	}{
 		name: "fork acceptance all green", pass: true,
-		env: run(true, false, false, map[string]string{"REPOSITORY_OWNER_ID": "1", "ACCEPTANCE_PLAN": "success", "ACCEPTANCE_FORK": "success", "ACCEPTANCE_CONTRACTS": "success", "UNIT_PLAN": "success", "UNIT_FORK": "success"}),
+		env: run(true, false, false, map[string]string{"REPOSITORY_OWNER_ID": "1", "ACCEPTANCE_PLAN": "success", "ACCEPTANCE_FORK": "success", "ACCEPTANCE_CONTRACTS": "success", "UNIT_PLAN": "success", "UNIT_FORK": "success", "QUALITY_FORK_A": "success", "QUALITY_FORK_B": "success", "QUALITY_FORK_POST": "success"}),
 	})
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -268,6 +268,9 @@ func TestMacRegressionTiersDoNotMaskFailures(t *testing.T) {
 		}
 	}
 	for name, want := range map[string]string{
+		"QUALITY_FORK_A":       "${{ needs.mac-quality-fork-a.result }}",
+		"QUALITY_FORK_B":       "${{ needs.mac-quality-fork-b.result }}",
+		"QUALITY_FORK_POST":    "${{ needs.mac-quality-fork-post.result }}",
 		"RUN_FULL":             "${{ needs.gate.outputs.run_full }}",
 		"RUN_REVIEW_FORMULAS":  "${{ needs.gate.outputs.run_review_formulas }}",
 		"COVER":                "${{ needs.mac-cover.result }}",

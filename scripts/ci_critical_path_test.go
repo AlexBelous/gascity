@@ -552,90 +552,162 @@ func TestMacRegressionGateCentralizesTierRouting(t *testing.T) {
 
 func TestMacQualityPreservesOwnerTimeout(t *testing.T) {
 	wf := readCriticalPathWorkflow(t, "mac-regression.yml")
-	job, ok := wf.Jobs["mac-quality"]
-	if !ok {
-		t.Fatal("mac-quality job is missing")
+	canonical := wf.Jobs["mac-quality"]
+	if canonical.If != "needs.gate.outputs.run_smoke == 'true' && github.repository_owner_id == '255961667'" || canonical.TimeoutMinutes != "${{ github.repository_owner_id == '255961667' && 35 || 350 }}" {
+		t.Fatalf("canonical quality routing or timeout changed: %+v", canonical)
 	}
-	if job.If != "needs.gate.outputs.run_smoke == 'true'" {
-		t.Fatalf("mac-quality routing = %q, want centralized smoke gate", job.If)
-	}
-	const want = "${{ github.repository_owner_id == '255961667' && 35 || 350 }}"
-	if job.TimeoutMinutes != want {
-		t.Errorf("mac-quality timeout = %q, want %q", job.TimeoutMinutes, want)
-	}
-	for _, step := range job.Steps {
-		if step.Name == "Lint" {
-			const passA = `GL_DEBUG=goanalysis LINT_FLAGS="$LINT_FLAGS --concurrency=2 --enable-only=staticcheck,unused" LINT_GOMEMLIMIT=4GiB GOMAXPROCS=1 make lint-golangci || pass_rc=$?`
-			const passB = `GL_DEBUG=goanalysis LINT_FLAGS="$LINT_FLAGS --concurrency=2 --disable=staticcheck,unused" LINT_GOMEMLIMIT=4GiB GOMAXPROCS=1 make lint-golangci || pass_rc=$?`
-			if !strings.Contains(step.Run, passA) || !strings.Contains(step.Run, passB) || !strings.Contains(step.Run, "else\n  make lint-golangci\nfi") {
-				t.Errorf("lint owner commands changed: %s", step.Run)
-			}
-			return
+	var canonicalCache ciCriticalPathStep
+	for _, step := range canonical.Steps {
+		if step.Name == "Restore golangci-lint cache" {
+			canonicalCache = step
 		}
 	}
-	t.Error("mac-quality Lint step missing")
+	if canonicalCache.Uses != "actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830" {
+		t.Errorf("canonical cache action changed: %+v", canonicalCache)
+	}
+	forkA := wf.Jobs["mac-quality-fork-a"]
+	if forkA.Outputs["lint_failed"] != "${{ steps.fork-lint.outputs.lint_failed }}" {
+		t.Errorf("fork A Make failure marker is not exposed: %+v", forkA.Outputs)
+	}
+	for _, tc := range []struct{ job, flag string }{
+		{"mac-quality-fork-a", "--enable-only=staticcheck,unused"},
+		{"mac-quality-fork-b", "--disable=staticcheck,unused"},
+	} {
+		job := wf.Jobs[tc.job]
+		if job.TimeoutMinutes != "350" {
+			t.Errorf("%s timeout = %q", tc.job, job.TimeoutMinutes)
+		}
+		var lint, cache ciCriticalPathStep
+		for _, step := range job.Steps {
+			if strings.HasPrefix(step.Name, "Fork lint ") {
+				lint = step
+			}
+			if step.Name == "Restore golangci-lint cache (read only)" {
+				cache = step
+			}
+		}
+		if cache.Uses != "actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830" || cache.With["restore-keys"] != "" || cache.With["key"] != canonicalCache.With["key"] || cache.With["path"] != canonicalCache.With["path"] {
+			t.Errorf("%s cache must be exact-key restore only: %+v", tc.job, cache)
+		}
+		if tc.job == "mac-quality-fork-a" && lint.ID != "fork-lint" {
+			t.Errorf("fork A lint step id = %q", lint.ID)
+		}
+		if !strings.Contains(lint.Run, "GL_DEBUG=goanalysis") || !strings.Contains(lint.Run, "--concurrency=2 "+tc.flag) || !strings.Contains(lint.Run, "LINT_GOMEMLIMIT=4GiB GOMAXPROCS=1 make lint-golangci") {
+			t.Errorf("%s lint command changed: %s", tc.job, lint.Run)
+		}
+	}
+	b := wf.Jobs["mac-quality-fork-b"]
+	const bIf = "${{ always() && !cancelled() && needs.runner-policy.result == 'success' && needs.gate.result == 'success' && needs.gate.outputs.run_smoke == 'true' && github.repository_owner_id != '255961667' && (needs.mac-quality-fork-a.result == 'success' || (needs.mac-quality-fork-a.result == 'failure' && needs.mac-quality-fork-a.outputs.lint_failed == 'true')) }}"
+	if !slices.Contains(b.Needs, "mac-quality-fork-a") || b.If != bIf {
+		t.Errorf("fork B admission changed: %+v", b)
+	}
+	post := wf.Jobs["mac-quality-fork-post"]
+	var postCache ciCriticalPathStep
+	for _, step := range post.Steps {
+		if step.Name == "Restore golangci-lint cache (read only)" {
+			postCache = step
+		}
+	}
+	if postCache.Uses != "actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830" || postCache.With["key"] != canonicalCache.With["key"] || postCache.With["path"] != canonicalCache.With["path"] || postCache.With["restore-keys"] != "" {
+		t.Errorf("fork post cache changed: %+v", postCache)
+	}
+	postCommands := map[string]bool{"make fmt-check": false, "make vet-go": false, "make check-docs-go": false}
+	for _, step := range post.Steps {
+		if _, ok := postCommands[strings.TrimSpace(step.Run)]; ok {
+			postCommands[strings.TrimSpace(step.Run)] = true
+		}
+	}
+	for command, found := range postCommands {
+		if !found {
+			t.Errorf("fork post missing %s", command)
+		}
+	}
+	if post.TimeoutMinutes != "350" || !slices.Contains(post.Needs, "mac-quality-fork-a") || !slices.Contains(post.Needs, "mac-quality-fork-b") || !strings.Contains(post.If, "needs.mac-quality-fork-a.result == 'success'") || !strings.Contains(post.If, "needs.mac-quality-fork-b.result == 'success'") {
+		t.Errorf("fork post gate changed: %+v", post)
+	}
 }
 
-// TestMacQualityForkLintPasses exercises the workflow shell with fake make.
+// TestMacQualityForkLintPasses exercises each physical job's command and
+// keeps actual nonzero exit statuses rather than converting them to success.
 func TestMacQualityForkLintPasses(t *testing.T) {
-	job := readCriticalPathWorkflow(t, "mac-regression.yml").Jobs["mac-quality"]
-	var script string
-	for _, step := range job.Steps {
-		if step.Name == "Lint" {
-			script = step.Run
-		}
-	}
-	if script == "" {
-		t.Fatal("missing Lint step")
-	}
+	wf := readCriticalPathWorkflow(t, "mac-regression.yml")
 	for _, tc := range []struct {
-		name, fork, a, b string
-		want             int
+		name, job, flag, rc string
+		want                int
 	}{
-		{"fork success", "true", "0", "0", 0},
-		{"first failure", "true", "7", "9", 7},
-		{"second failure", "true", "0", "9", 9},
-		{"first timeout", "true", "124", "0", 124},
-		{"second killed", "true", "0", "137", 137},
-		{"canonical", "false", "7", "9", 0},
+		{"canonical", "mac-quality", "", "0", 0},
+		{"A success", "mac-quality-fork-a", "--enable-only=staticcheck,unused", "0", 0},
+		{"A failure", "mac-quality-fork-a", "--enable-only=staticcheck,unused", "7", 7},
+		{"A timeout", "mac-quality-fork-a", "--enable-only=staticcheck,unused", "124", 124},
+		{"A sampler failure", "mac-quality-fork-a", "--enable-only=staticcheck,unused", "0", 7},
+		{"B success", "mac-quality-fork-b", "--disable=staticcheck,unused", "0", 0},
+		{"B failure", "mac-quality-fork-b", "--disable=staticcheck,unused", "9", 9},
+		{"B killed", "mac-quality-fork-b", "--disable=staticcheck,unused", "137", 137},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			var script string
+			for _, step := range wf.Jobs[tc.job].Steps {
+				if (tc.job == "mac-quality" && step.Name == "Lint") || strings.HasPrefix(step.Name, "Fork lint ") {
+					script = step.Run
+				}
+			}
+			if script == "" {
+				t.Fatal("missing lint command")
+			}
 			f := newGoTestShardFixture(t)
 			dir := f.tmpDir
 			sampler := filepath.Join(dir, ".github", "workflows", "scripts")
 			if err := os.MkdirAll(sampler, 0o755); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(filepath.Join(sampler, "mac_process_sampler.sh"), []byte("mac_process_sampler_start() { :; }\n"), 0o600); err != nil {
+			samplerScript := "mac_process_sampler_start() { :; }\n"
+			if tc.name == "A sampler failure" {
+				samplerScript = "mac_process_sampler_start() { return 7; }\n"
+			}
+			if err := os.WriteFile(filepath.Join(sampler, "mac_process_sampler.sh"), []byte(samplerScript), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			fake := `#!/bin/sh
 printf '%s|%s|%s|%s|%s\n' "$*" "$LINT_FLAGS" "$GL_DEBUG" "$LINT_GOMEMLIMIT" "$GOMAXPROCS" >> "$CAPTURE"
-case "$LINT_FLAGS" in *--enable-only=staticcheck,unused*) exit "$A_RC";; *--disable=staticcheck,unused*) exit "$B_RC";; *) exit 0;; esac
+exit "$FAKE_RC"
 `
 			if err := os.WriteFile(filepath.Join(f.binDir, "make"), []byte(fake), 0o700); err != nil {
 				t.Fatal(err)
 			}
 			capture := filepath.Join(dir, "lint-calls")
-			env := map[string]string{"PATH": f.binDir + ":" + os.Getenv("PATH"), "CAPTURE": capture, "FORK_LINT": tc.fork, "LINT_FLAGS": "--verbose", "GL_DEBUG": "", "LINT_GOMEMLIMIT": "", "GOMAXPROCS": "", "A_RC": tc.a, "B_RC": tc.b}
+			output := filepath.Join(dir, "github-output")
+			env := map[string]string{"PATH": f.binDir + ":" + os.Getenv("PATH"), "CAPTURE": capture, "LINT_FLAGS": "--verbose", "FAKE_RC": tc.rc, "GITHUB_OUTPUT": output, "FORK_LINT": "false", "GL_DEBUG": "", "LINT_GOMEMLIMIT": "", "GOMAXPROCS": ""}
 			out, err := runWorkflowStepScript(t, dir, script, env)
 			if got := exitCode(err); got != tc.want {
 				t.Fatalf("exit %d want %d: %s", got, tc.want, out)
+			}
+			marker, markerErr := os.ReadFile(output)
+			if markerErr != nil && !os.IsNotExist(markerErr) {
+				t.Fatal(markerErr)
+			}
+			wantMarker := ""
+			if tc.job == "mac-quality-fork-a" && tc.rc != "0" {
+				wantMarker = "lint_failed=true\n"
+			}
+			if string(marker) != wantMarker {
+				t.Errorf("failure marker %q, want %q", marker, wantMarker)
+			}
+			if tc.name == "A sampler failure" {
+				if _, err := os.Stat(capture); !os.IsNotExist(err) {
+					t.Fatalf("Make unexpectedly invoked or capture unreadable: %v", err)
+				}
+				return
 			}
 			data, err := os.ReadFile(capture)
 			if err != nil {
 				t.Fatal(err)
 			}
-			lines := strings.Split(strings.TrimSpace(string(data)), "\n")
-			if tc.fork == "false" {
-				if len(lines) != 1 || lines[0] != "lint-golangci|--verbose|||" {
-					t.Errorf("canonical calls: %q", lines)
-				}
-				return
+			want := "lint-golangci|--verbose --concurrency=2 " + tc.flag + "|goanalysis|4GiB|1"
+			if tc.job == "mac-quality" {
+				want = "lint-golangci|--verbose|||"
 			}
-			want := []string{"lint-golangci|--verbose --concurrency=2 --enable-only=staticcheck,unused|goanalysis|4GiB|1", "lint-golangci|--verbose --concurrency=2 --disable=staticcheck,unused|goanalysis|4GiB|1"}
-			if !slices.Equal(lines, want) {
-				t.Errorf("fork calls %q, want %q", lines, want)
+			if got := strings.TrimSpace(string(data)); got != want {
+				t.Errorf("command %q want %q", got, want)
 			}
 		})
 	}
@@ -691,7 +763,8 @@ func TestMacRegressionTierJobsGateOnCentralizedOutputs(t *testing.T) {
 		job    string
 		wantIf string
 	}{
-		{"mac-quality", "needs.gate.outputs.run_smoke == 'true'"},
+		{"mac-quality", "needs.gate.outputs.run_smoke == 'true' && github.repository_owner_id == '255961667'"},
+		{"mac-quality-fork-a", "needs.gate.outputs.run_smoke == 'true' && github.repository_owner_id != '255961667'"},
 		{"mac-unit", "needs.gate.outputs.run_smoke == 'true' && github.repository_owner_id == '255961667'"},
 		{"mac-unit-plan", "needs.gate.outputs.run_smoke == 'true' && github.repository_owner_id != '255961667'"},
 		{"mac-unit-fork", "needs.gate.outputs.run_smoke == 'true' && github.repository_owner_id != '255961667' && needs.mac-unit-plan.result == 'success'"},

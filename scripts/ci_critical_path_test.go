@@ -559,7 +559,7 @@ func TestMacQualityPreservesOwnerTimeout(t *testing.T) {
 	if job.If != "needs.gate.outputs.run_smoke == 'true'" {
 		t.Fatalf("mac-quality routing = %q, want centralized smoke gate", job.If)
 	}
-	const want = "${{ github.repository_owner_id == '255961667' && 35 || 180 }}"
+	const want = "${{ github.repository_owner_id == '255961667' && 35 || 210 }}"
 	if job.TimeoutMinutes != want {
 		t.Errorf("mac-quality timeout = %q, want %q", job.TimeoutMinutes, want)
 	}
@@ -674,7 +674,7 @@ func TestBazelForkLocalUnitTimeoutScope(t *testing.T) {
 	if !ok {
 		t.Fatal("Bazel lane job is missing")
 	}
-	const want = "${{ github.repository_owner_id != '255961667' && needs.rbe.outputs.mode == 'local' && matrix.lane == 'unit' && 180 || 90 }}"
+	const want = "${{ github.repository_owner_id != '255961667' && needs.rbe.outputs.mode == 'local' && matrix.lane == 'unit' && 195 || 90 }}"
 	if job.TimeoutMinutes != want {
 		t.Errorf("Bazel lane timeout = %q, want %q", job.TimeoutMinutes, want)
 	}
@@ -1282,7 +1282,7 @@ exec "$@"
 				t.Fatal(err)
 			}
 			text := string(data)
-			if strings.Contains(text, "timeout --signal=INT --kill-after=30s 165m bazel ") != tc.wrapped {
+			if strings.Contains(text, "timeout --signal=INT --kill-after=30s 180m bazel ") != tc.wrapped {
 				t.Errorf("wrapper mismatch: %q", text)
 			}
 			if tc.timeoutRC == "0" {

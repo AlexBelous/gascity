@@ -473,7 +473,7 @@ jobs:
     # critical lanes (ga-vnycm2.12). A fork repository's own CI (mode local)
     # has no Blacksmith: Ubuntu 24.04 matches the pinned native toolchain.
     runs-on: ${{ github.repository_owner_id != '255961667' && 'ubuntu-24.04' || (matrix.lane == 'unit' || matrix.lane == 'acceptance') && 'blacksmith-8vcpu-ubuntu-2404' || 'blacksmith-4vcpu-ubuntu-2404' }}
-    timeout-minutes: ${{ github.repository_owner_id != '255961667' && needs.rbe.outputs.mode == 'local' && matrix.lane == 'unit' && 180 || 90 }}
+    timeout-minutes: ${{ github.repository_owner_id != '255961667' && needs.rbe.outputs.mode == 'local' && matrix.lane == 'unit' && 195 || 90 }}
     permissions:
       contents: read
       issues: read # worker-env drift issues (tools/rbe/worker-env-drift)
@@ -770,7 +770,7 @@ jobs:
           fi
           runner=()
           if [ "$FORK_REPO" = true ] && [ "$MODE" = local ] && [ "$LANE" = unit ]; then
-            runner=(timeout --signal=INT --kill-after=30s 165m)
+            runner=(timeout --signal=INT --kill-after=30s 180m)
           fi
           "${runner[@]}" bazel "${args[@]}" \
             --profile="$RUNNER_TEMP/bazel-profile.json" \

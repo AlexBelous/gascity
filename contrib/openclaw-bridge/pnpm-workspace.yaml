@@ -34,6 +34,7 @@ allowBuilds:
 # @openclaw/imessage bundles its own zod 4.6.5 (bundleDependencies), which no
 # override can reach.
 overrides:
+  cross-spawn: 7.1.0
   npm: 12.2.1
   undici: 8.12.4
   zod: 4.6.7

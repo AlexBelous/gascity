@@ -597,7 +597,7 @@ func TestMacQualityPreservesOwnerTimeout(t *testing.T) {
 		}
 	}
 	b := wf.Jobs["mac-quality-fork-b"]
-	const bIf = "${{ always() && !cancelled() && needs.runner-policy.result == 'success' && needs.gate.result == 'success' && needs.gate.outputs.run_smoke == 'true' && github.repository_owner_id != '255961667' && (needs.mac-quality-fork-a.result == 'success' || (needs.mac-quality-fork-a.result == 'failure' && needs.mac-quality-fork-a.outputs.lint_failed == 'true')) }}"
+	const bIf = "${{ always() && !cancelled() && needs.runner-policy.result == 'success' && needs.gate.result == 'success' && needs.gate.outputs.run_smoke == 'true' && github.repository_owner_id != '255961667' && (needs.mac-quality-fork-a.result == 'success' || (needs.mac-quality-fork-a.result == 'failure' && needs.mac-quality-fork-a.outputs.lint_failed == 'true')) }}" //nolint:misspell // GitHub Actions spells the function cancelled().
 	if !slices.Contains(b.Needs, "mac-quality-fork-a") || b.If != bIf {
 		t.Errorf("fork B admission changed: %+v", b)
 	}

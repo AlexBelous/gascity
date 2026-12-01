@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -258,13 +259,33 @@ func (cr *CityRuntime) retireSuspendedScopes(ctx context.Context, suspended bead
 		case !proxied && cr.retiredScopes.done(root, suspended.epoch):
 			continue
 		}
-		cr.stopStillSuspendedScope(ctx, root, suspended.City())
+		cr.stopStillSuspendedScope(ctx, root, suspended.City(), proxied)
 	}
 }
 
 // errScopeNotSuspended is what stopStillSuspendedScope's re-check returns for
 // a scope a resume has reached: the stop is skipped, not failed.
 var errScopeNotSuspended = errors.New("scope is no longer suspended")
+
+var errScopeNoProxyRecord = errors.New("suspended scope has no proxy record")
+
+var checkSuspendedProxyRecord = func(root string) error {
+	proxyRoot, err := proxyendpoint.ProviderRoot(root)
+	if err != nil {
+		return err
+	}
+	record, err := proxyendpoint.Read(proxyRoot)
+	if errors.Is(err, proxyendpoint.ErrNoProxy) {
+		if _, err := os.ReadDir(proxyRoot); err != nil {
+			return fmt.Errorf("read proxy root: %w", err)
+		}
+		return errScopeNoProxyRecord
+	}
+	if err != nil {
+		return err
+	}
+	return proxyendpoint.Validate(record, proxyRoot)
+}
 
 // stopStillSuspendedScope stops root's store if root is still suspended. The
 // tick read the suspension state before it checked drain and liveness, and a
@@ -279,7 +300,7 @@ var errScopeNotSuspended = errors.New("scope is no longer suspended")
 // tick tries again. city says whether the caller retires the city's scopes
 // (enterBeadsQuiescenceIfDue) or only rigs suspended in their own right
 // (tickRetireSuspendedRigScopes).
-func (cr *CityRuntime) stopStillSuspendedScope(ctx context.Context, root string, city bool) {
+func (cr *CityRuntime) stopStillSuspendedScope(ctx context.Context, root string, city, proxied bool) {
 	release := func() {}
 	// A closure, so it releases the fence the re-check takes; deferred, so a
 	// panic in the stop, which safeTick recovers, releases it too.
@@ -291,11 +312,19 @@ func (cr *CityRuntime) stopStillSuspendedScope(ctx context.Context, root string,
 		if err != nil {
 			return err
 		}
-		release, checked, epoch = fenced, true, now.epoch
+		release = fenced
+		if proxied {
+			if err := checkSuspendedProxyRecord(root); err != nil {
+				return err
+			}
+		}
+		checked, epoch = true, now.epoch
 		return nil
 	})
 	switch {
 	case errors.Is(err, errScopeNotSuspended):
+		return
+	case errors.Is(err, errScopeNoProxyRecord):
 		return
 	case !checked:
 		fmt.Fprintf(cr.stderr, "suspended scope %s: %v; not stopping its bd proxy\n", root, err) //nolint:errcheck // best-effort stderr

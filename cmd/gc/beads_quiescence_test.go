@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -22,6 +24,98 @@ import (
 	sessionpkg "github.com/gastownhall/gascity/internal/session"
 	"github.com/gastownhall/gascity/internal/suspensionstate"
 )
+
+func TestCheckSuspendedProxyRecord(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv(proxyendpoint.RootPathEnv, root)
+	check := checkSuspendedProxyRecord
+	if err := check(root); !errors.Is(err, errScopeNoProxyRecord) {
+		t.Fatalf("missing record: %v", err)
+	}
+	t.Setenv(proxyendpoint.RootPathEnv, filepath.Join(root, "missing"))
+	if err := check(root); err == nil || errors.Is(err, errScopeNoProxyRecord) {
+		t.Fatalf("missing root: %v", err)
+	}
+	t.Setenv(proxyendpoint.RootPathEnv, root)
+	path := proxyendpoint.PIDPath(root)
+	if err := os.WriteFile(path, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := check(root); !errors.Is(err, proxyendpoint.ErrMalformed) {
+		t.Fatalf("malformed: %v", err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := check(root); err == nil || errors.Is(err, errScopeNoProxyRecord) {
+		t.Fatalf("read error: %v", err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	id, err := proxyendpoint.RootID(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := proxyendpoint.Record{PID: 1, Port: 1234, Schema: proxyendpoint.SchemaV2, Kind: proxyendpoint.RecordKind, Birth: "test", RootID: "foreign"}
+	write := func() {
+		b, err := json.Marshal(rec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write()
+	if err := check(root); !errors.Is(err, proxyendpoint.ErrNotOurs) {
+		t.Fatalf("foreign: %v", err)
+	}
+	rec.RootID = id
+	write()
+	if err := check(root); err != nil {
+		t.Fatalf("valid: %v", err)
+	}
+}
+
+func TestRetireSuspendedScopeRecordErrorDoesNotMark(t *testing.T) {
+	cr, _, rig, logPath := quiescenceRuntime(t, "")
+	t.Setenv("GC_SUSPENDED", "")
+	suspended := true
+	if err := suspensionstate.SetRigSuspended(fsys.OSFS{}, cr.cityPath, "r1", &suspended); err != nil {
+		t.Fatal(err)
+	}
+	var diagnostic strings.Builder
+	cr.stderr = &diagnostic
+	want := errors.New("record read failed")
+	oldCheck := checkSuspendedProxyRecord
+	t.Cleanup(func() { checkSuspendedProxyRecord = oldCheck })
+	checkSuspendedProxyRecord = func(string) error { return want }
+	oldStop := stopSuspendedScopeStore
+	t.Cleanup(func() { stopSuspendedScopeStore = oldStop })
+	var callbackErr, stopErr error
+	var count int
+	stopSuspendedScopeStore = func(ctx context.Context, cityPath, root string, guard func() error) error {
+		stopErr = oldStop(ctx, cityPath, root, func() error { count++; callbackErr = guard(); return callbackErr })
+		return stopErr
+	}
+	cr.stopStillSuspendedScope(context.Background(), rig, false, true)
+	if count != 1 || !errors.Is(callbackErr, want) || !errors.Is(stopErr, want) {
+		t.Fatalf("count=%d callback=%v stop=%v", count, callbackErr, stopErr)
+	}
+	if ops := providerOpsLogged(t, logPath); ops != "" {
+		t.Fatalf("provider ops = %q, want none", ops)
+	}
+	if len(cr.retiredScopes.retired) != 0 {
+		t.Fatalf("record error marked retirement: %v", cr.retiredScopes.retired)
+	}
+	if !strings.Contains(diagnostic.String(), want.Error()) {
+		t.Fatalf("missing diagnostic: %q", diagnostic.String())
+	}
+}
 
 // quiescenceRuntime is a CityRuntime over providerOwnedHealthFixture's city:
 // one provider-owned rig whose provider script logs every op.
@@ -428,6 +522,9 @@ func TestBlockedRepairSkipsSuspendedScopesAndRunsOnResume(t *testing.T) {
 // not once: a late touch that restarted it is undone on the next tick.
 func TestRetireSuspendedProxiedScopeConvergesOnLiveState(t *testing.T) {
 	cr, _, rig, logPath := quiescenceRuntime(t, "suspended_on_start = true\n")
+	oldCheck := checkSuspendedProxyRecord
+	t.Cleanup(func() { checkSuspendedProxyRecord = oldCheck })
+	checkSuspendedProxyRecord = func(string) error { return nil }
 	t.Setenv("GC_SUSPENDED", "")
 	live := true
 	old := suspendedScopePair
@@ -631,6 +728,9 @@ func TestRetireSuspendedScopesSkipsARigResumedMidTick(t *testing.T) {
 // races a `bd dolt stop` still tearing the pair down.
 func TestRigResumeWaitsForAnInFlightRetirement(t *testing.T) {
 	cr, _, rig, _ := quiescenceRuntime(t, "")
+	oldCheck := checkSuspendedProxyRecord
+	t.Cleanup(func() { checkSuspendedProxyRecord = oldCheck })
+	checkSuspendedProxyRecord = func(string) error { return nil }
 	t.Setenv("GC_SUSPENDED", "")
 	suspended := true
 	if err := suspensionstate.SetRigSuspended(fsys.OSFS{}, cr.cityPath, "r1", &suspended); err != nil {
@@ -675,6 +775,85 @@ func TestRigResumeWaitsForAnInFlightRetirement(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("gc rig resume did not complete after the stop finished")
+	}
+}
+
+// Characterize a live-state change after the stop decision but before the
+// lifecycle slot is released. A stale observation skips the stop; a live pair
+// is stopped.
+func TestRetireSuspendedScopeModelsLiveChangeBeforeLifecycleSlot(t *testing.T) {
+	for _, liveAfterDecision := range []bool{false, true} {
+		t.Run(map[bool]string{false: "stale-live", true: "live"}[liveAfterDecision], func(t *testing.T) {
+			cr, _, rig, logPath := quiescenceRuntime(t, "")
+			t.Setenv("GC_SUSPENDED", "")
+			suspended := true
+			if err := suspensionstate.SetRigSuspended(fsys.OSFS{}, cr.cityPath, "r1", &suspended); err != nil {
+				t.Fatal(err)
+			}
+			var live atomic.Bool
+			live.Store(true)
+			oldCheck := checkSuspendedProxyRecord
+			t.Cleanup(func() { checkSuspendedProxyRecord = oldCheck })
+			checkSuspendedProxyRecord = func(string) error {
+				if !live.Load() {
+					return errScopeNoProxyRecord
+				}
+				return nil
+			}
+			oldPair := suspendedScopePair
+			t.Cleanup(func() { suspendedScopePair = oldPair })
+			suspendedScopePair = func(root string) (bool, bool) { return samePath(root, rig), samePath(root, rig) && live.Load() }
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			p := &tickPass{ctx: ctx, sessionBeads: newSessionBeadSnapshotFromInfos(nil)}
+			cr.tickRetireSuspendedRigScopes(p) // settle
+			decided := make(chan struct{})
+			var rechecks atomic.Int32
+			var callbackErr, stopErr error
+			oldStop := stopSuspendedScopeStore
+			t.Cleanup(func() { stopSuspendedScopeStore = oldStop })
+			stopSuspendedScopeStore = func(ctx context.Context, cityPath, root string, stillSuspended func() error) error {
+				if samePath(root, rig) {
+					close(decided)
+				}
+				stopErr = oldStop(ctx, cityPath, root, func() error {
+					rechecks.Add(1)
+					callbackErr = stillSuspended()
+					return callbackErr
+				})
+				return stopErr
+			}
+			hold, err := acquireProviderSemaphore(ctx, cr.cityPath)
+			if err != nil {
+				cancel()
+				t.Fatal(err)
+			}
+			var once sync.Once
+			release := func() { once.Do(hold) }
+			var running sync.WaitGroup
+			t.Cleanup(func() { cancel(); release(); running.Wait() })
+			done := make(chan struct{})
+			running.Go(func() { defer close(done); cr.tickRetireSuspendedRigScopes(p) })
+			awaitClose(t, decided, "stop decision before lifecycle slot acquisition")
+			if ops := providerOpsLogged(t, logPath); ops != "" {
+				t.Fatalf("provider ops before release = %q", ops)
+			}
+			live.Store(liveAfterDecision)
+			release()
+			awaitClose(t, done, "retirement after lifecycle slot release")
+			if rechecks.Load() != 1 {
+				t.Fatalf("guarded callback count = %d, want 1; stop error: %v", rechecks.Load(), stopErr)
+			}
+			ops := providerOpsLogged(t, logPath)
+			if !liveAfterDecision && ops != "" {
+				t.Fatalf("stale-live provider ops = %q, want zero; callback error: %v; stop error: %v", ops, callbackErr, stopErr)
+			}
+			if liveAfterDecision && (ops != "stop" || callbackErr != nil || stopErr != nil) {
+				t.Fatalf("live provider ops = %q, callback error: %v; stop error: %v", ops, callbackErr, stopErr)
+			}
+			if !liveAfterDecision && (!errors.Is(callbackErr, errScopeNoProxyRecord) || !errors.Is(stopErr, errScopeNoProxyRecord)) {
+				t.Fatalf("stale-live must return a benign guard sentinel, callback error: %v; stop error: %v", callbackErr, stopErr)
+			}
+		})
 	}
 }
 

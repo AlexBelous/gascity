@@ -418,7 +418,7 @@ jobs:
         run: |
           source .github/workflows/scripts/mac_process_sampler.sh
           mac_process_sampler_start
-          GL_DEBUG=goanalysis LINT_FLAGS="$LINT_FLAGS --concurrency=2 --disable=staticcheck,unused" LINT_GOMEMLIMIT=4GiB GOMAXPROCS=1 make lint-golangci
+          GL_DEBUG=goanalysis LINT_FLAGS="$LINT_FLAGS --concurrency=2 --disable=staticcheck,unused" LINT_GOMEMLIMIT=4GiB GOMAXPROCS=1 python3 .github/workflows/scripts/mac_quality_split.py
 
   mac-quality-fork-post:
     name: Mac / quality / fork format, vet, docs

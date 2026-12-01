@@ -592,7 +592,11 @@ func TestMacQualityPreservesOwnerTimeout(t *testing.T) {
 		if tc.job == "mac-quality-fork-a" && lint.ID != "fork-lint" {
 			t.Errorf("fork A lint step id = %q", lint.ID)
 		}
-		if !strings.Contains(lint.Run, "GL_DEBUG=goanalysis") || !strings.Contains(lint.Run, "--concurrency=2 "+tc.flag) || !strings.Contains(lint.Run, "LINT_GOMEMLIMIT=4GiB GOMAXPROCS=1 make lint-golangci") {
+		command := "LINT_GOMEMLIMIT=4GiB GOMAXPROCS=1 make lint-golangci"
+		if tc.job == "mac-quality-fork-b" {
+			command = "LINT_GOMEMLIMIT=4GiB GOMAXPROCS=1 python3 .github/workflows/scripts/mac_quality_split.py"
+		}
+		if !strings.Contains(lint.Run, "GL_DEBUG=goanalysis") || !strings.Contains(lint.Run, "--concurrency=2 "+tc.flag) || !strings.Contains(lint.Run, command) {
 			t.Errorf("%s lint command changed: %s", tc.job, lint.Run)
 		}
 	}
@@ -641,8 +645,14 @@ func TestMacQualityForkLintPasses(t *testing.T) {
 		{"A timeout", "mac-quality-fork-a", "--enable-only=staticcheck,unused", "124", 124},
 		{"A sampler failure", "mac-quality-fork-a", "--enable-only=staticcheck,unused", "0", 7},
 		{"B success", "mac-quality-fork-b", "--disable=staticcheck,unused", "0", 0},
+		{"B comment and setting change", "mac-quality-fork-b", "--disable=staticcheck,unused", "0", 0},
+		{"B added linter", "mac-quality-fork-b", "--disable=staticcheck,unused", "0", 0},
+		{"B quoted formatter refused", "mac-quality-fork-b", "--disable=staticcheck,unused", "0", 1},
 		{"B failure", "mac-quality-fork-b", "--disable=staticcheck,unused", "9", 9},
 		{"B killed", "mac-quality-fork-b", "--disable=staticcheck,unused", "137", 137},
+		{"B second failure", "mac-quality-fork-b", "--disable=staticcheck,unused", "0,9", 9},
+		{"B both failures", "mac-quality-fork-b", "--disable=staticcheck,unused", "7,9", 7},
+		{"B signal", "mac-quality-fork-b", "--disable=staticcheck,unused", "signal,0", 137},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var script string
@@ -655,7 +665,10 @@ func TestMacQualityForkLintPasses(t *testing.T) {
 				t.Fatal("missing lint command")
 			}
 			f := newGoTestShardFixture(t)
-			dir := f.tmpDir
+			dir := filepath.Join(f.tmpDir, "repo with spaces")
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
 			sampler := filepath.Join(dir, ".github", "workflows", "scripts")
 			if err := os.MkdirAll(sampler, 0o755); err != nil {
 				t.Fatal(err)
@@ -667,9 +680,43 @@ func TestMacQualityForkLintPasses(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(sampler, "mac_process_sampler.sh"), []byte(samplerScript), 0o600); err != nil {
 				t.Fatal(err)
 			}
+			if tc.job == "mac-quality-fork-b" {
+				for _, name := range []string{".golangci.yml", ".github/workflows/scripts/mac_quality_split.py"} {
+					data, err := os.ReadFile(filepath.Join(repoRoot(t), name))
+					if err != nil {
+						t.Fatal(err)
+					}
+					if tc.name == "B comment and setting change" && name == ".golangci.yml" {
+						data = []byte(strings.ReplaceAll(string(data), "# The default linters (errcheck, govet, ineffassign, staticcheck, unused)", "# Revised selector explanation"))
+						data = []byte(strings.ReplaceAll(string(data), "locale: US", "locale: UK"))
+					}
+					if name == ".golangci.yml" && tc.name == "B added linter" {
+						data = []byte(strings.Replace(string(data), "    - unparam\n", "    - unparam\n    - asciicheck\n", 1))
+					}
+					if name == ".golangci.yml" && tc.name == "B quoted formatter refused" {
+						data = []byte(strings.Replace(string(data), "    - goimports\n", "    - goimports\n    - \"gofmt\"\n", 1))
+					}
+					if err := os.WriteFile(filepath.Join(dir, name), data, 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
 			fake := `#!/bin/sh
 printf '%s|%s|%s|%s|%s\n' "$*" "$LINT_FLAGS" "$GL_DEBUG" "$LINT_GOMEMLIMIT" "$GOMAXPROCS" >> "$CAPTURE"
-exit "$FAKE_RC"
+if [ "$CHECK_EXTRA" = 1 ]; then
+  cfg=${LINT_FLAGS##*--config=}
+  case "$cfg" in
+    .golangci-mac-rest-*) grep -q '^    - asciicheck$' "$cfg" || exit 80 ;;
+    .golangci-mac-goimports-*) ! grep -q '^    - asciicheck$' "$cfg" || exit 81 ;;
+  esac
+fi
+case "$LINT_FLAGS" in
+  *--config=.golangci-mac-rest-*) rc=${FAKE_RC%%,*} ;;
+  *--config=.golangci-mac-goimports-*) rc=${FAKE_RC##*,} ;;
+  *) rc=$FAKE_RC ;;
+esac
+[ "$rc" = signal ] && kill -9 $$
+exit "$rc"
 `
 			if err := os.WriteFile(filepath.Join(f.binDir, "make"), []byte(fake), 0o700); err != nil {
 				t.Fatal(err)
@@ -677,6 +724,9 @@ exit "$FAKE_RC"
 			capture := filepath.Join(dir, "lint-calls")
 			output := filepath.Join(dir, "github-output")
 			env := map[string]string{"PATH": f.binDir + ":" + os.Getenv("PATH"), "CAPTURE": capture, "LINT_FLAGS": "--verbose", "FAKE_RC": tc.rc, "GITHUB_OUTPUT": output, "FORK_LINT": "false", "GL_DEBUG": "", "LINT_GOMEMLIMIT": "", "GOMAXPROCS": ""}
+			if tc.name == "B added linter" {
+				env["CHECK_EXTRA"] = "1"
+			}
 			out, err := runWorkflowStepScript(t, dir, script, env)
 			if got := exitCode(err); got != tc.want {
 				t.Fatalf("exit %d want %d: %s", got, tc.want, out)
@@ -692,7 +742,7 @@ exit "$FAKE_RC"
 			if string(marker) != wantMarker {
 				t.Errorf("failure marker %q, want %q", marker, wantMarker)
 			}
-			if tc.name == "A sampler failure" {
+			if tc.name == "A sampler failure" || tc.name == "B quoted formatter refused" {
 				if _, err := os.Stat(capture); !os.IsNotExist(err) {
 					t.Fatalf("Make unexpectedly invoked or capture unreadable: %v", err)
 				}
@@ -705,6 +755,23 @@ exit "$FAKE_RC"
 			want := "lint-golangci|--verbose --concurrency=2 " + tc.flag + "|goanalysis|4GiB|1"
 			if tc.job == "mac-quality" {
 				want = "lint-golangci|--verbose|||"
+			}
+			if tc.job == "mac-quality-fork-b" {
+				lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+				if len(lines) != 2 {
+					t.Fatalf("expected both lint calls: %q", data)
+				}
+				for i, prefix := range []string{"rest", "goimports"} {
+					extra := ""
+					if prefix == "rest" {
+						extra = " --disable=errcheck"
+					}
+					pattern := `^lint-golangci\|--verbose --concurrency=2 --disable=staticcheck,unused` + extra + ` --config=\.golangci-mac-` + prefix + `-[^/ ]+\.yml\|goanalysis\|4GiB\|1$`
+					if ok, err := regexp.MatchString(pattern, lines[i]); err != nil || !ok {
+						t.Errorf("unexpected call %q: %v", lines[i], err)
+					}
+				}
+				return
 			}
 			if got := strings.TrimSpace(string(data)); got != want {
 				t.Errorf("command %q want %q", got, want)

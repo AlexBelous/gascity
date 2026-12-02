@@ -2,12 +2,16 @@ package main
 
 import (
 	"io"
+	"maps"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/gastownhall/gascity/internal/config"
 	"github.com/gastownhall/gascity/internal/fsys"
 	"github.com/gastownhall/gascity/internal/runtime"
+	workertranscript "github.com/gastownhall/gascity/internal/worker/transcript"
 )
 
 func upstreamTestParams(t *testing.T, city *config.City) *agentBuildParams {
@@ -176,5 +180,100 @@ func TestResolveTemplateNoUpstreamIsInert(t *testing.T) {
 	}
 	if templateParamsToConfig(tp).Upstream != "" {
 		t.Error("cfg.Upstream should be empty when no upstream is selected")
+	}
+}
+
+// Abstract credentials must not land in environment keys consumed as public
+// fingerprint data, regardless of where the binding came from.
+func TestResolveTemplateRejectsCredentialDestinationCollisions(t *testing.T) {
+	for _, tc := range []struct {
+		name, field, destination, source string
+	}{
+		{"api override fingerprint", "api_key", "GC_CITY", "override"},
+		{"token override fingerprint", "auth_token", "GC_CITY", "override"},
+		{"api binding fingerprint", "api_key", "GC_CITY", "binding"},
+		{"token binding fingerprint", "auth_token", "GC_CITY", "binding"},
+		{"api override claude", "api_key", "CLAUDE_CONFIG_DIR", "override"},
+		{"token override claude", "auth_token", "CLAUDE_CONFIG_DIR", "override"},
+		{"api binding claude", "api_key", "CLAUDE_CONFIG_DIR", "binding"},
+		{"token binding claude", "auth_token", "CLAUDE_CONFIG_DIR", "binding"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := config.UpstreamSpec{}
+			binding := config.UpstreamEnvBinding{}
+			if tc.field == "api_key" {
+				spec.APIKey = "fixture-value"
+				if tc.source == "override" {
+					spec.APIKeyEnv = tc.destination
+				} else {
+					binding.APIKey = tc.destination
+				}
+			} else {
+				spec.AuthToken = "fixture-value"
+				if tc.source == "override" {
+					spec.AuthTokenEnv = tc.destination
+				} else {
+					binding.AuthToken = tc.destination
+				}
+			}
+			params := upstreamTestParams(t, &config.City{Upstreams: map[string]config.UpstreamSpec{"selected": spec}})
+			params.providers = map[string]config.ProviderSpec{"test": {Command: "echo", PromptMode: "none", UpstreamEnv: binding}}
+			a := &config.Agent{Name: "runner", Upstream: "selected"}
+			_, err := resolveTemplate(params, a, a.QualifiedName(), nil)
+			if err == nil {
+				t.Fatal("expected credential destination rejection")
+			}
+			if !strings.Contains(err.Error(), tc.field+" targets an environment variable reserved for non-credential use") {
+				t.Fatal("expected the reserved credential destination rejection")
+			}
+			if strings.Contains(err.Error(), "fixture-value") {
+				t.Fatal("error disclosed credential value")
+			}
+		})
+	}
+}
+
+func TestResolveTemplatePreservesAllowedUpstreamDestinations(t *testing.T) {
+	rawDir := t.TempDir()
+	spec := config.UpstreamSpec{BaseURL: "fixture-url", BaseURLEnv: "GC_CITY", APIKey: "fixture-key", APIKeyEnv: "CUSTOM_PROVIDER_KEY", AuthToken: "fixture-token", AuthTokenEnv: "CUSTOM_PROVIDER_TOKEN", Env: map[string]string{"CLAUDE_CONFIG_DIR": rawDir}}
+	params := upstreamTestParams(t, &config.City{Upstreams: map[string]config.UpstreamSpec{"selected": spec}})
+	params.providers = map[string]config.ProviderSpec{"test": {Command: "echo", PromptMode: "none", UpstreamEnv: config.UpstreamEnvBinding{APIKey: "CLAUDE_CONFIG_DIR", AuthToken: "CLAUDE_CONFIG_DIR"}}}
+	a := &config.Agent{Name: "runner", Upstream: "selected"}
+	tp, err := resolveTemplate(params, a, a.QualifiedName(), nil)
+	if err != nil {
+		t.Fatalf("supported bindings rejected: %v", err)
+	}
+	for _, key := range []string{"GC_CITY", "CUSTOM_PROVIDER_KEY", "CUSTOM_PROVIDER_TOKEN", "CLAUDE_CONFIG_DIR"} {
+		if tp.Env[key] == "" {
+			t.Errorf("expected %s to remain populated", key)
+		}
+	}
+	if tp.Env["GC_CITY"] != "fixture-url" || tp.Env["CLAUDE_CONFIG_DIR"] != rawDir {
+		t.Error("BaseURL or raw environment semantics changed")
+	}
+	if root, ok := workertranscript.ClaudeConfigProjectsRoot(tp.Env); !ok || root != filepath.Join(rawDir, "projects") {
+		t.Error("raw Claude configuration did not reach transcript discovery")
+	}
+	cfg := templateParamsToConfig(tp)
+	changed := cfg
+	changed.Env = maps.Clone(cfg.Env)
+	changed.Env["CUSTOM_PROVIDER_KEY"] = "other-fixture"
+	changed.Env["CUSTOM_PROVIDER_TOKEN"] = "other-fixture"
+	if runtime.ConfigFingerprint(cfg) != runtime.ConfigFingerprint(changed) {
+		t.Error("supported credential values changed the config fingerprint")
+	}
+}
+
+func TestResolveTemplatePreservesCredentialHarnessBindings(t *testing.T) {
+	spec := config.UpstreamSpec{APIKey: "fixture-key", AuthToken: "fixture-token"}
+	params := upstreamTestParams(t, &config.City{Upstreams: map[string]config.UpstreamSpec{"selected": spec}})
+	params.providers = map[string]config.ProviderSpec{"test": {Command: "echo", PromptMode: "none", UpstreamEnv: config.UpstreamEnvBinding{APIKey: "PROVIDER_KEY", AuthToken: "PROVIDER_TOKEN"}}}
+	a := &config.Agent{Name: "runner", Upstream: "selected"}
+	tp, err := resolveTemplate(params, a, a.QualifiedName(), nil)
+	if err != nil {
+		t.Fatalf("supported harness bindings rejected: %v", err)
+	}
+	if tp.Env["PROVIDER_KEY"] == "" || tp.Env["PROVIDER_TOKEN"] == "" {
+		t.Error("expected both harness credential bindings to remain populated")
 	}
 }

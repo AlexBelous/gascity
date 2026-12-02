@@ -14,15 +14,20 @@ BLACKSMITH_RUNNERS = {
     "runner_8vcpu": "blacksmith-8vcpu-ubuntu-2404",
     "runner_16vcpu": "blacksmith-16vcpu-ubuntu-2404",
     "runner_32vcpu": "blacksmith-32vcpu-ubuntu-2404",
-    "runner_macos": "blacksmith-12vcpu-macos-15",
+    "runner_macos": "blacksmith-6vcpu-macos-15",
+    # Windows Server 2025 (Blacksmith public beta): the only Windows jobs are
+    # the credential-provider process-tree tests (rbe-west has no Windows
+    # workers).
+    "runner_windows": "blacksmith-4vcpu-windows-2025",
 }
 
 GITHUB_RUNNERS = {
-    "runner_2vcpu": "ubuntu-latest",
-    "runner_8vcpu": "ubuntu-latest",
-    "runner_16vcpu": "ubuntu-latest",
-    "runner_32vcpu": "ubuntu-latest",
+    "runner_2vcpu": "ubuntu-24.04",
+    "runner_8vcpu": "ubuntu-24.04",
+    "runner_16vcpu": "ubuntu-24.04",
+    "runner_32vcpu": "ubuntu-24.04",
     "runner_macos": "macos-15",
+    "runner_windows": "windows-latest",
 }
 
 
@@ -44,25 +49,19 @@ def select_runners(
     allowlist: set[str],
     *,
     force_blacksmith: bool = False,
+    owner_id: str = "255961667",
 ) -> tuple[bool, str, dict[str, str]]:
-    """Return whether to use Blacksmith, the reason, and runner labels."""
-    normalized_event = event_name.strip()
-    normalized_author = author.strip()
-    if force_blacksmith:
-        return True, "Blacksmith forced by workflow input", BLACKSMITH_RUNNERS
-    if normalized_event == "pull_request" and normalized_author.lower() in allowlist:
-        return True, "pull request author is in .github/blacksmith-allowlist.txt", BLACKSMITH_RUNNERS
-    if normalized_event != "pull_request":
-        return (
-            False,
-            f"Blacksmith is limited to approved pull requests; using GitHub-hosted runners for {normalized_event or '<unknown>'}",
-            GITHUB_RUNNERS,
-        )
-    return (
-        False,
-        f"author {normalized_author or '<unknown>'} is not on the Blacksmith allowlist; using GitHub-hosted runners",
-        GITHUB_RUNNERS,
-    )
+    """Return whether to use Blacksmith, the reason, and runner labels.
+
+    The canonical repository uses Blacksmith for every event and author.
+    Fork repositories use GitHub-hosted runners, including when a reusable
+    workflow requests Blacksmith: that backend is unavailable in forks.
+    The allowlist no longer selects runners.
+    """
+    del event_name, author, allowlist, force_blacksmith
+    if owner_id != "255961667":
+        return False, "GitHub-hosted for noncanonical repository", GITHUB_RUNNERS
+    return True, "Blacksmith for every event (OSS repository)", BLACKSMITH_RUNNERS
 
 
 def append_outputs(use_blacksmith: bool, reason: str, runners: dict[str, str]) -> None:
@@ -99,6 +98,7 @@ def main() -> None:
         author,
         load_allowlist(),
         force_blacksmith=force_blacksmith,
+        owner_id=os.environ.get("GITHUB_REPOSITORY_OWNER_ID", ""),
     )
     append_outputs(use_blacksmith, reason, runners)
     append_summary(use_blacksmith, reason, event_name, author)

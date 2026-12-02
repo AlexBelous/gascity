@@ -502,8 +502,7 @@ openapi_base_spec(
 # lanes no network, so packages come only from committed, integrity-pinned
 # lockfiles fetched here.
 #
-# Node.js 24; it satisfies every workspace's engines (dashboard >=22.13.0,
-# contrib/openclaw-bridge >=24.22.1 <25, which openclaw 2026.10.8 requires).
+# Node.js 24 satisfies the dashboard workspace engine (>=22.13.0).
 #
 # rules_nodejs 6.7.7 predates 24.22.3 (the 2026-11-11 security release), so
 # the archives and sha256s are listed here, copied from
@@ -561,21 +560,7 @@ npm.npm_translate_lock(
     verify_node_modules_ignored = "//:.bazelignore",
 )
 
-# contrib/openclaw-bridge (//contrib/openclaw-bridge:openclaw_bridge_test).
-# Install scripts stay off: openclaw's postinstall only prunes/patches
-# packaged plugin dist the bridge does not import, and the suite is the same
-# under `npm ci --ignore-scripts`.
-npm.npm_translate_lock(
-    name = "npm_openclaw",
-    data = [
-        "//contrib/openclaw-bridge:package.json",
-        "//contrib/openclaw-bridge:pnpm-workspace.yaml",
-    ],
-    pnpm_lock = "//contrib/openclaw-bridge:pnpm-lock.yaml",
-    run_lifecycle_hooks = False,
-    verify_node_modules_ignored = "//:.bazelignore",
-)
-use_repo(npm, "npm_dashboard", "npm_openclaw")
+use_repo(npm, "npm_dashboard")
 
 # pnpm itself, for `pnpm import` (make dashboard-lock).
 pnpm = use_extension("@aspect_rules_js//npm:extensions.bzl", "pnpm")

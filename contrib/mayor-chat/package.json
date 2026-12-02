@@ -13,6 +13,7 @@
     "react": "^18.3.0"
   },
   "overrides": {
-    "cross-spawn": "7.1.0"
+    "cross-spawn": "7.1.0",
+    "ws": "8.23.0"
   }
 }

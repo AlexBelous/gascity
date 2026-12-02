@@ -74,8 +74,8 @@ func TestContribDockerfileBaseImagesArePinnedByDigest(t *testing.T) {
 // `npm ci` installs exactly the locked, integrity-checked tree; `npm
 // install` may re-resolve it.
 //
-// The file list is fixed and the match is textual, so the test pins these
-// three sites rather than enforcing Scorecard's Pinned-Dependencies rule
+// The file list is fixed and the match is textual, so the test pins the
+// remaining site rather than enforcing Scorecard's Pinned-Dependencies rule
 // across contrib. It does not check a new install site or an `npm i`
 // spelling, and Scorecard flags the global install this test exempts
 // (alert 419).
@@ -86,8 +86,6 @@ func TestContribNPMProjectInstallsUseLockfile(t *testing.T) {
 		lockfile string
 	}{
 		{file: "contrib/mayor-chat/Dockerfile", lockfile: "contrib/mayor-chat/package-lock.json"},
-		{file: "contrib/openclaw-bridge/demo.sh", lockfile: "contrib/openclaw-bridge/package-lock.json"},
-		{file: "contrib/openclaw-bridge/demo-telegram.sh", lockfile: "contrib/openclaw-bridge/package-lock.json"},
 	} {
 		if _, err := os.Stat(filepath.Join(root, tc.lockfile)); err != nil {
 			t.Fatalf("%s: lockfile %s: %v", tc.file, tc.lockfile, err)

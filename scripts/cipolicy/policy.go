@@ -275,8 +275,8 @@ const (
 	// Bumped again (ga-96smfk.10, openclaw-bridge Node suite moved to
 	// Bazel): the openclaw-bridge job, its openclaw_bridge changes
 	// filter/output and its ci-required need and allowed skip are removed.
-	// The same node --test files run as //contrib/openclaw-bridge's js_tests
-	// under rules_js in bazel.yml's gating unit lane. Reviewed delta: one job
+	// At that time the same node --test files ran as //contrib/openclaw-bridge's
+	// js_tests under rules_js; the fork later removed the bridge. Reviewed delta: one job
 	// and one filter removed; no new job, trigger, step command or permission.
 	//
 	// Bumped again (ga-96smfk.38, OpenAPI breaking-change gate moved to

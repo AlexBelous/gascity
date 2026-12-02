@@ -128,7 +128,7 @@ type compactScriptFixture struct {
 	port         int
 }
 
-const compactScriptTestParallelism = 8
+const compactScriptTestParallelism = 4
 
 // compactScriptTestSlots bounds real shell fan-out on high-core test hosts.
 var compactScriptTestSlots = make(chan struct{}, compactScriptTestParallelism)

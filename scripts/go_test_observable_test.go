@@ -189,6 +189,60 @@ func TestGoTestObservableRecordsValidFailureWithoutChangingProductStatus(t *test
 	}
 }
 
+func TestGoTestObservablePackageFailureRetainsBoundedPackageOutput(t *testing.T) {
+	events := strings.Join([]string{
+		`{"Action":"output","Package":"example/broken","Output":"old line\n"}`,
+		`{"Action":"output","Package":"example/broken","Output":"panic: package timeout\n"}`,
+		`{"Action":"fail","Package":"example/broken"}`,
+		`{"Action":"output","Package":"example/tested","Test":"TestBroken","Output":"specific test failure\n"}`,
+		`{"Action":"fail","Package":"example/tested","Test":"TestBroken"}`,
+		`{"Action":"fail","Package":"example/tested"}`,
+		`{"Action":"output","Package":"example/other","Output":"later unrelated output\n"}`,
+	}, "\n") + "\n"
+	f := newObservableLogFixture(t, events, 17)
+	if err := os.Symlink("/bin/bash", filepath.Join(f.bin, "bash")); err != nil {
+		t.Fatal(err)
+	}
+	_, output := f.run(t, map[string]string{"OBSERVABLE_FAILURE_LINES": "2"}, 17)
+	start := strings.Index(output, "output lines for failed package: example/broken")
+	if start < 0 {
+		t.Fatalf("missing package diagnostic:\n%s", output)
+	}
+	section := output[start:]
+	end := strings.Index(section, "observable go test: last 2 output lines\n")
+	if end < 0 {
+		t.Fatalf("missing original global tail:\n%s", output)
+	}
+	section = section[:end]
+	if !strings.Contains(section, "panic: package timeout") || strings.Contains(section, "old line") || strings.Contains(section, "later unrelated output") {
+		t.Fatalf("package output is not scoped and bounded:\n%s", section)
+	}
+	if strings.Contains(output, "output lines for failed package: example/tested") || !strings.Contains(output, "specific test failure") {
+		t.Fatalf("test-level failure diagnostics changed or package output was duplicated:\n%s", output)
+	}
+}
+
+func TestGoTestObservableTestOnlyFailurePreservesStatusWithSystemBash(t *testing.T) {
+	events := strings.Join([]string{
+		`{"Action":"output","Package":"example/tested","Test":"TestBroken","Output":"specific test failure\n"}`,
+		`{"Action":"fail","Package":"example/tested","Test":"TestBroken"}`,
+		`{"Action":"fail","Package":"example/tested"}`,
+	}, "\n") + "\n"
+	f := newObservableLogFixture(t, events, 17)
+	if err := os.Symlink("/bin/bash", filepath.Join(f.bin, "bash")); err != nil {
+		t.Fatal(err)
+	}
+	_, output := f.run(t, nil, 17)
+	for _, want := range []string{"failed test: TestBroken", "specific test failure", "observable go test: last 240 output lines"} {
+		if !strings.Contains(output, want) {
+			t.Fatalf("missing %q:\n%s", want, output)
+		}
+	}
+	if strings.Contains(output, "output lines for failed package:") {
+		t.Fatalf("unexpected package-only diagnostic:\n%s", output)
+	}
+}
+
 func TestGoTestObservableSkipsTimingWhenModuleIdentityIsUnavailable(t *testing.T) {
 	t.Parallel()
 

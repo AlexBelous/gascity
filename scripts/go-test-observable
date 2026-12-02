@@ -170,6 +170,15 @@ print_failure_details() {
   fi
 
   failure_lines="${OBSERVABLE_FAILURE_LINES:-240}"
+  while IFS= read -r failed_package; do
+    echo "observable go test: last ${failure_lines} output lines for failed package: $failed_package" >&2
+    jq -r --arg package "$failed_package" 'select(.Action == "output" and .Package == $package and .Output != null) | .Output' "$log" | tail -n "$failure_lines" >&2
+  done < <(jq -rs '
+    [ .[] | select(.Action == "fail" and .Test != null) | .Package ] as $test_failed
+    | [ .[] | select(.Action == "fail" and .Test == null and (.Package // "") != "")
+        | .Package | select(. as $package | $test_failed | index($package) | not) ]
+    | unique[]
+  ' "$log")
   echo "observable go test: last ${failure_lines} output lines" >&2
   jq -r 'select(.Action == "output" and .Output != null) | .Output' "$log" | tail -n "$failure_lines" >&2
 }

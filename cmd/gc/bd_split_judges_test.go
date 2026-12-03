@@ -203,14 +203,19 @@ func TestBdDependentsArgsListEveryDependent(t *testing.T) {
 // child of every status, type and plane, unpaged; bd list hides closed rows,
 // infra types, gates, templates and the wisp plane and stops at 50 by default.
 func TestBdBurnChildrenArgsListEveryChild(t *testing.T) {
-	got := strings.Join(bdBurnChildrenArgs("demo-1"), " ")
-	for _, want := range []string{"list ", "--parent=demo-1", "--all", "--include-infra", "--include-gates", "--include-templates", "--include-ephemeral", "--limit 0", "--json"} {
-		if !strings.Contains(got, want) {
-			t.Errorf("bd %s does not carry %s", got, want)
-		}
-	}
 	for _, inv := range bdflags.Inventories() {
-		res, err := inv.Resolve(bdBurnChildrenArgs("demo-1"))
+		args := bdBurnChildrenArgs("demo-1", inv)
+		got := strings.Join(args, " ")
+		for _, want := range []string{"list ", "--parent=demo-1", "--all", "--include-infra", "--include-gates", "--include-templates", "--limit 0", "--json"} {
+			if !strings.Contains(got, want) {
+				t.Errorf("%s: bd %s does not carry %s", inv.Name, got, want)
+			}
+		}
+		cloud := inv.Name == "bd-1.3.0-cloud-8e3f4f675ae0"
+		if strings.Contains(got, "--include-ephemeral") == cloud {
+			t.Errorf("%s: unexpected ephemeral flag in %s", inv.Name, got)
+		}
+		res, err := inv.Resolve(args)
 		if err != nil || res.Path != "list" {
 			t.Errorf("%s: the member listing does not resolve to bd list: %+v, %v", inv.Name, res, err)
 		}

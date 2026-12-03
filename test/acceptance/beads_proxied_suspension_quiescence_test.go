@@ -89,8 +89,9 @@ const suspendDrainWait = 3 * time.Minute
 // targets (BEADS_DIR and the working directory), its argv, when it ran and
 // the processes that called it, then execs the real bd.
 type scopeRecordingBD struct {
-	path    string
-	logPath string
+	path      string
+	logPath   string
+	tracePath string
 }
 
 func newScopeRecordingBD(t *testing.T, realBD string) *scopeRecordingBD {
@@ -99,7 +100,7 @@ func newScopeRecordingBD(t *testing.T, realBD string) *scopeRecordingBD {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	r := &scopeRecordingBD{path: filepath.Join(dir, "bd"), logPath: filepath.Join(dir, "calls.log")}
+	r := &scopeRecordingBD{path: filepath.Join(dir, "bd"), logPath: filepath.Join(dir, "calls.log"), tracePath: filepath.Join(dir, "stop-trace.log")}
 	script := fmt.Sprintf(`#!/bin/sh
 # The calling process chain (parent, grandparent, great-grandparent) names
 # whatever made a call the row did not expect.
@@ -365,9 +366,10 @@ func newQuiescenceCity(t *testing.T) *quiescenceCity {
 		t.Fatal(err)
 	}
 
+	rigDir := createGitRig(t)
+	env = env.With("GC_TEST_RIG_STOP_TRACE", shim.tracePath).With("GC_TEST_RIG_STOP_ROOT", rigDir)
 	city := helpers.NewCity(t, env)
 	cityRoot := city.Dir
-	rigDir := createGitRig(t)
 	t.Cleanup(func() {
 		// The city's own cleanups (helpers.City) have stopped it by now, so
 		// only a pair still running calls for a further gc stop.
@@ -375,7 +377,7 @@ func newQuiescenceCity(t *testing.T) *quiescenceCity {
 		helpers.RunGC(env, "", "supervisor", "stop", "--wait") //nolint:errcheck // best effort
 		for _, root := range []string{cityRoot, rigDir} {
 			if leaked := waitForNoDoltProcesses(t, root, 20*time.Second); len(leaked) > 0 {
-				t.Errorf("processes under %s outlived the test:\n%s", root, strings.Join(leaked, "\n"))
+				t.Errorf("%d processes under %s outlived the test", len(leaked), root)
 			}
 		}
 	})
@@ -416,20 +418,23 @@ func TestProxiedSuspensionIsQuiescenceSuspendedRig(t *testing.T) {
 	drainCtx, cancel := context.WithDeadline(context.Background(), drainDeadline)
 	defer cancel()
 	ack := shim.waitForStopCompletion(t, drainCtx, watcher, rigDir, len(before))
+	t.Logf("stop completion boundary: %s", time.Now().UTC().Format(time.RFC3339Nano))
 	if leaked := waitForNoDoltProcesses(t, rigDir, time.Until(drainDeadline)); len(leaked) > 0 {
-		t.Fatalf("the suspended rig's pair is still running:\n%s", strings.Join(leaked, "\n"))
+		t.Fatalf("the suspended rig has %d processes still running", len(leaked))
 	}
 	start := time.Now()
 	// Every city-level order once, so no order's cadence can hide a
 	// visit to the suspended rig behind the window.
 	ran := runEveryCityOrder(t, city)
-	t.Logf("ran %d city-level orders in %s", len(ran), time.Since(start).Round(time.Second))
+	t.Logf("ran %d city-level orders from %s to %s", len(ran), start.UTC().Format(time.RFC3339Nano), time.Now().UTC().Format(time.RFC3339Nano))
 	window := quiescenceWindow()
 	t.Logf("quiescence window %s (backstop speedup %d)", window, backstopSpeedup())
 	// The window starts once the orders are done, so the periodic backstops
 	// get all of it.
 	cityCallsBefore := len(shim.callsUnder(t, city.Dir))
+	t.Logf("quiescence window starts: %s", time.Now().UTC().Format(time.RFC3339Nano))
 	time.Sleep(window)
+	t.Logf("quiescence window ends: %s", time.Now().UTC().Format(time.RFC3339Nano))
 	// The city itself is not suspended, so its controller keeps touching it
 	// through the window: a city that went quiet would make the rig's zero
 	// below vacuous.
@@ -439,10 +444,23 @@ func TestProxiedSuspensionIsQuiescenceSuspendedRig(t *testing.T) {
 		t.Logf("gc touched the running city %d time(s) in the %s window", n, window)
 	}
 	if calls := shim.callsUnderAfter(t, rigDir, ack); len(calls) > 0 {
-		t.Fatalf("gc touched the suspended rig %d time(s) in %s (orders run: %s):\n%s", len(calls), time.Since(start).Round(time.Second), strings.Join(ran, ", "), strings.Join(calls, "\n"))
+		// Do not print calls: they contain arguments and process command lines.
+		data, err := os.ReadFile(shim.tracePath)
+		if err != nil {
+			t.Logf("stop chronology unavailable: %v", err)
+		} else {
+			lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+			const maxStopRecords = 30
+			if len(lines) > maxStopRecords {
+				lines = append(lines[:maxStopRecords-1], lines[len(lines)-1])
+				t.Logf("stop chronology truncated to %d records", maxStopRecords)
+			}
+			t.Logf("rig stop chronology:\n%s", strings.Join(lines, "\n"))
+		}
+		t.Fatalf("gc touched the suspended rig %d time(s) in %s after stop completion", len(calls), time.Since(start).Round(time.Second))
 	}
 	if started := doltProcessesUnder(t, rigDir); len(started) > 0 {
-		t.Fatalf("the suspended rig's pair came back:\n%s", strings.Join(started, "\n"))
+		t.Fatalf("the suspended rig has %d processes after stopping", len(started))
 	}
 	if out, err := city.GC("rig", "resume", rigName); err != nil {
 		t.Fatalf("gc rig resume: %v\n%s", err, out)
@@ -488,8 +506,7 @@ func TestProxiedSuspensionIsQuiescenceSuspendedCity(t *testing.T) {
 	}
 	for _, root := range []string{cityRoot, rigDir} {
 		if leaked := waitForNoDoltProcesses(t, root, time.Until(drainDeadline)); len(leaked) > 0 {
-			sessions, _ := city.GC("session", "list")
-			t.Fatalf("a suspended city's pair under %s is still running:\n%s\nsessions:\n%s", root, strings.Join(leaked, "\n"), sessions)
+			t.Fatalf("a suspended city has %d processes still running under %s", len(leaked), root)
 		}
 	}
 	window := quiescenceWindow()
@@ -497,10 +514,10 @@ func TestProxiedSuspensionIsQuiescenceSuspendedCity(t *testing.T) {
 	time.Sleep(window)
 	for _, root := range []string{cityRoot, rigDir} {
 		if calls := shim.invocationsUnderAfter(t, root, acks[root]); len(calls) > 0 {
-			t.Errorf("gc touched %s %d time(s) in %s while the city was suspended:\n%s", root, len(calls), window, strings.Join(calls, "\n"))
+			t.Errorf("gc touched %s %d time(s) in %s while the city was suspended", root, len(calls), window)
 		}
 		if started := doltProcessesUnder(t, root); len(started) > 0 {
-			t.Errorf("a pair under %s came back while the city was suspended:\n%s", root, strings.Join(started, "\n"))
+			t.Errorf("%d processes under %s came back while the city was suspended", len(started), root)
 		}
 	}
 	if out, err := city.GC("resume"); err != nil {

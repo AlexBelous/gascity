@@ -903,8 +903,15 @@ func judgeBdMolBurn(in bdClassGuardInput) bdClassGuard {
 // beads bd's `list --parent` filter puts under id: its parent-child
 // dependents, and any hierarchical id below it (id.N, id.N.M) that has no
 // parent-child edge at all.
-func bdBurnChildrenArgs(id string) []string {
-	return []string{"list", "--parent=" + id, "--all", "--include-infra", "--include-gates", "--include-templates", "--include-ephemeral", "--limit", "0", "--json"}
+func bdBurnChildrenArgs(id string, inv *bdflags.Inventory) []string {
+	args := []string{"list", "--parent=" + id, "--all", "--include-infra", "--include-gates", "--include-templates"}
+	// The vetted cloud build includes the wisp plane with --include-infra.
+	// Its list command does not accept --include-ephemeral. Do not infer this
+	// behavior from flag availability for any other inventory.
+	if inv == nil || inv.Name != "bd-1.3.0-cloud-8e3f4f675ae0" {
+		args = append(args, "--include-ephemeral")
+	}
+	return append(args, "--limit", "0", "--json")
 }
 
 // bdBurnMembers returns roots and every bead bd lists below them
@@ -932,7 +939,7 @@ func (in bdClassGuardInput) bdBurnMembers(roots []string) ([]string, error) {
 		add(id)
 	}
 	for i := 0; i < len(members); i++ {
-		out, err := in.bdRead(bdBurnChildrenArgs(members[i])...)
+		out, err := in.bdRead(bdBurnChildrenArgs(members[i], in.inv)...)
 		if err != nil {
 			return nil, err
 		}

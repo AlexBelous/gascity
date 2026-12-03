@@ -185,6 +185,9 @@ func TestReaperPurgeAgeStaysAboveTheGateSweep(t *testing.T) {
 		t.Errorf("the purge and prune age floor %s is not well above the gate-sweep interval %s (want >= 1000x)", bdSweepMinAge, interval)
 	}
 	reaper := readBundledPackFileForTest(t, "core", "assets/scripts/reaper.sh")
+	if !strings.Contains(reaper, "unknown flag: $PURGE_PLANE_FLAG") || !strings.Contains(reaper, "bd-purge-unsupported") {
+		t.Fatal("reaper must skip unsupported scoped purge")
+	}
 	ages := map[string]string{}
 	for _, name := range []string{"PURGE_AGE", "SESSION_PURGE_AGE"} {
 		m := regexp.MustCompile(`(?m)^` + name + `="\$\{GC_REAPER_` + name + `:-([0-9a-z]+)\}"`).FindStringSubmatch(reaper)
@@ -217,7 +220,13 @@ func TestReaperPurgeAgeStaysAboveTheGateSweep(t *testing.T) {
 		pinned := inv
 		deps.inventory = func() (*bdflags.Inventory, error) { return pinned, nil }
 		for _, argv := range calls {
-			if g := bdClassFlipGuard(splitGuardTestCity(), t.TempDir(), argv, deps); g.refusal != "" {
+			g := bdClassFlipGuard(splitGuardTestCity(), t.TempDir(), argv, deps)
+			if inv.Name == "bd-1.3.0-cloud-8e3f4f675ae0" && argv[0] == "purge" {
+				// reaper.sh recognizes this refusal and reports bd-purge-unsupported.
+				if !strings.Contains(g.refusal, "unknown flag: --wisps-plane") {
+					t.Errorf("%s: expected safe unsupported purge refusal: %q", inv.Name, g.refusal)
+				}
+			} else if g.refusal != "" {
 				t.Errorf("%s: the reaper's gc bd %s is refused on a split city: %s", inv.Name, strings.Join(argv, " "), g.refusal)
 			}
 		}

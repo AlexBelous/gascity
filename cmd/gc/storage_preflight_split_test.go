@@ -1085,14 +1085,30 @@ func TestSplitBdVouchStatus(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	inv := bdflags.Inventories()[0].Name
+	inv := "bd-1.3.4"
 	set := bdflags.InventorySetFingerprint()
-	vouch, _ := json.Marshal(bdVouchFile{Vouches: []bdVouch{{BinaryPath: id.Path, SHA256: sum, Inventory: inv, InventorySet: set}}})
-	if err := os.WriteFile(bdVouchPath(city), vouch, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if got, ok := splitBdVouchStatus(city); !ok || !strings.Contains(got, "vouched as inventory "+inv) {
-		t.Fatalf("vouched: %q, %t", got, ok)
+	for _, tc := range []struct {
+		inventory string
+		ok        bool
+		want      string
+	}{
+		{"bd-1.3.0-enterprise-77612097cec0", true, "vouched as inventory bd-1.3.0-enterprise-77612097cec0"},
+		{"bd-1.3.2", true, "vouched as inventory bd-1.3.2"},
+		{inv, true, "vouched as inventory " + inv},
+		{bdCloudInventory, false, "SHA-256 differs from the deployed cloud bd"},
+	} {
+		t.Run("vouch/"+tc.inventory, func(t *testing.T) {
+			vouch, err := json.Marshal(bdVouchFile{Vouches: []bdVouch{{BinaryPath: id.Path, SHA256: sum, Inventory: tc.inventory, InventorySet: set}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(bdVouchPath(city), vouch, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if got, ok := splitBdVouchStatus(city); ok != tc.ok || !strings.Contains(got, tc.want) {
+				t.Errorf("vouched: %q, %t", got, ok)
+			}
+		})
 	}
 	if err := os.Remove(bdVouchPath(city)); err != nil {
 		t.Fatal(err)
@@ -1103,11 +1119,12 @@ func TestSplitBdVouchStatus(t *testing.T) {
 		want           string
 	}{
 		{inv, set, true, "matched inventory " + inv},
+		{bdCloudInventory, set, false, "SHA-256 differs from the deployed cloud bd"},
 		{"", set, false, "matches no pinned inventory"},
 		// N11: a verdict judged against another inventory set says nothing.
 		{inv, "another-set", false, "not checked"},
 	} {
-		saveBdTrustCache(city, bdTrustCache{Entries: []bdTrustCacheEntry{{bdBinaryID: id, InventorySet: tc.set, CheckedAt: time.Now(), bdTrustVerdict: bdTrustVerdict{Inventory: tc.inventory, Diffs: []string{"a diff"}}}}})
+		saveBdTrustCache(city, bdTrustCache{Entries: []bdTrustCacheEntry{{bdBinaryID: id, InventorySet: tc.set, CheckedAt: time.Now(), bdTrustVerdict: bdTrustVerdict{Inventory: tc.inventory, SHA256: sum, Diffs: []string{"a diff"}}}}})
 		if got, ok := splitBdVouchStatus(city); ok != tc.ok || !strings.Contains(got, tc.want) {
 			t.Errorf("cached %q: %q, %t", tc.inventory, got, ok)
 		}

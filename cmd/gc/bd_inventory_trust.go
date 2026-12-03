@@ -332,7 +332,7 @@ func resolveBdInventory(cityPath, bdPath string, opts bdTrustOpts) (bdTrustVerdi
 			if e.Inventory != "" && bdflags.InventoryByName(e.Inventory) == nil {
 				continue
 			}
-			v := e.bdTrustVerdict.requirePinnedDigest()
+			v := e.requirePinnedDigest()
 			v.Source = "cache"
 			if v.Vouched {
 				recordBdVouchUsed(cityPath, id.Path, v.SHA256, v.Inventory)
@@ -379,7 +379,7 @@ func resolveBdInventory(cityPath, bdPath string, opts bdTrustOpts) (bdTrustVerdi
 		}
 		for _, e := range cache.Entries {
 			if e.InventorySet == set && e.WalkError == "" && e.SHA256 == sum && (e.Inventory == "" || bdflags.InventoryByName(e.Inventory) != nil) {
-				v := e.bdTrustVerdict.requirePinnedDigest()
+				v := e.requirePinnedDigest()
 				record(bdTrustCacheEntry{bdTrustVerdict: v})
 				v.Source = "cache"
 				return v, nil

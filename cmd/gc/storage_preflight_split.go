@@ -593,7 +593,7 @@ func splitBdVouchStatus(cityPath string) (string, bool) {
 		if e.bdBinaryID != id || e.InventorySet != set || e.WalkError != "" {
 			continue
 		}
-		verdict := e.bdTrustVerdict.requirePinnedDigest()
+		verdict := e.requirePinnedDigest()
 		if verdict.Inventory != "" && bdflags.InventoryByName(verdict.Inventory) != nil {
 			return fmt.Sprintf("%s matched inventory %s (cached verdict)", id.Path, verdict.Inventory), true
 		}

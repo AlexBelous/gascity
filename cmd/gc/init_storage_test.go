@@ -817,16 +817,10 @@ func inventoryIsEnterprise(inv *bdflags.Inventory) bool {
 	return false
 }
 
-// The split admission ruling (maintainer, 2026-11-05) over every pinned
-// inventory, not just stubbed ones: a bd whose tree matches a pinned
-// inventory gets the split, and the v1.3.2 floor applies only to OSS
-// builds. An Enterprise build below the floor is admitted, and an OSS build
-// below it is held single-store with the upgrade hint. The floor exempts a
-// sub-floor bd only when its version is the matched inventory's own version,
-// so pinning an OSS 1.3.0 or 1.3.1 tree would admit that release. This test
-// fails if that happens, and the floor would then need to tell Enterprise and
-// OSS apart some other way.
-func TestInitSplitFloorAppliesToOSSPinnedInventoriesOnly(t *testing.T) {
+// Check every pinned inventory against the split admission policy. The
+// Enterprise build and the exact deployed cloud build may be admitted below
+// the floor. Pinning another older inventory would require a policy decision.
+func TestInitSplitFloorAcrossPinnedInventories(t *testing.T) {
 	t.Setenv("GC_BEADS", "bd")
 	t.Setenv("GC_SESSION", "")
 	initStorageFakeBD(t)
@@ -841,7 +835,7 @@ func TestInitSplitFloorAppliesToOSSPinnedInventoriesOnly(t *testing.T) {
 				sawEnterpriseBelowFloor = true
 			}
 			notice := splitBDFloorHold().notice()
-			if wantAdmit := enterprise || !belowFloor; wantAdmit {
+			if wantAdmit := enterprise || inv.Name == bdCloudInventory || !belowFloor; wantAdmit {
 				if notice != "" {
 					t.Errorf("bd v%s matching %s (enterprise=%t) held single-store: %s", inv.Version, inv.Name, enterprise, notice)
 				}

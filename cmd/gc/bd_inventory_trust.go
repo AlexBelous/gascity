@@ -73,6 +73,23 @@ type bdTrustVerdict struct {
 	Source string `json:"-"`
 }
 
+const (
+	bdCloudInventory    = "bd-1.3.0-cloud-8e3f4f675ae0"
+	bdCloudBinarySHA256 = "a1cff96802046ed0931641caf862c0266535e31c46bb5d23c6f4c23b30057e9b"
+)
+
+// requirePinnedDigest keeps the cloud inventory tied to the deployed binary.
+// Its upstream counterpart has the same command tree but lacks the cloud
+// claim guard. Apply the check to old cached verdicts and vouches as well.
+func (v bdTrustVerdict) requirePinnedDigest() bdTrustVerdict {
+	if v.Inventory == bdCloudInventory && v.SHA256 != bdCloudBinarySHA256 {
+		v.Inventory = ""
+		v.Vouched = false
+		v.Diffs = []string{"SHA-256 differs from the deployed cloud bd"}
+	}
+	return v
+}
+
 // bdBinaryID identifies one bd binary file for the verdict cache. Every
 // usual way of replacing a binary changes at least one field: cp, install
 // and rsync rewrite it (mtime and ctime), cp -p, install -p, rsync -t and tar
@@ -315,7 +332,7 @@ func resolveBdInventory(cityPath, bdPath string, opts bdTrustOpts) (bdTrustVerdi
 			if e.Inventory != "" && bdflags.InventoryByName(e.Inventory) == nil {
 				continue
 			}
-			v := e.bdTrustVerdict
+			v := e.bdTrustVerdict.requirePinnedDigest()
 			v.Source = "cache"
 			if v.Vouched {
 				recordBdVouchUsed(cityPath, id.Path, v.SHA256, v.Inventory)
@@ -352,6 +369,7 @@ func resolveBdInventory(cityPath, bdPath string, opts bdTrustOpts) (bdTrustVerdi
 			if err := bdBuildInfoCheck(id.Path, inv); err != nil {
 				v = bdTrustVerdict{SHA256: sum, Diffs: []string{"build info: " + err.Error()}}
 			}
+			v = v.requirePinnedDigest()
 			record(bdTrustCacheEntry{bdTrustVerdict: v})
 			if v.Vouched {
 				recordBdVouchUsed(cityPath, id.Path, sum, vouch.Inventory)
@@ -361,8 +379,8 @@ func resolveBdInventory(cityPath, bdPath string, opts bdTrustOpts) (bdTrustVerdi
 		}
 		for _, e := range cache.Entries {
 			if e.InventorySet == set && e.WalkError == "" && e.SHA256 == sum && (e.Inventory == "" || bdflags.InventoryByName(e.Inventory) != nil) {
-				record(bdTrustCacheEntry{bdTrustVerdict: e.bdTrustVerdict})
-				v := e.bdTrustVerdict
+				v := e.bdTrustVerdict.requirePinnedDigest()
+				record(bdTrustCacheEntry{bdTrustVerdict: v})
 				v.Source = "cache"
 				return v, nil
 			}
@@ -404,6 +422,7 @@ func resolveBdInventory(cityPath, bdPath string, opts bdTrustOpts) (bdTrustVerdi
 			}
 		}
 	}
+	v = v.requirePinnedDigest()
 	record(bdTrustCacheEntry{bdTrustVerdict: v})
 	v.Source = "walk"
 	return v, nil

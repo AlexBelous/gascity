@@ -821,3 +821,56 @@ func TestGcBdRefusalRecordsAnEvent(t *testing.T) {
 		t.Fatalf("no gc_bd.refused event for the refusal:\n%s", data)
 	}
 }
+
+func TestBdTrustRequiresCloudDigestOnEveryVerdictPath(t *testing.T) {
+	pinBdBuildInfoForTest(t)
+	inv := bdflags.InventoryByName(bdCloudInventory)
+	if inv == nil {
+		t.Fatal("cloud inventory missing")
+	}
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "bd")
+	writeFakeTreeBd(t, bin, filepath.Join(dir, "help"), filepath.Join(dir, "walk.log"), inv.HelpTree())
+	id, err := statBdBinary(bin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum, err := fileSHA256(id.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	set := bdflags.InventorySetFingerprint()
+	old := bdTrustCacheEntry{
+		bdBinaryID: id, InventorySet: set,
+		bdTrustVerdict: bdTrustVerdict{Inventory: inv.Name, SHA256: sum},
+	}
+
+	for _, source := range []string{"walk", "file cache", "digest cache", "vouch"} {
+		t.Run(source, func(t *testing.T) {
+			city := t.TempDir()
+			entry := old
+			switch source {
+			case "file cache":
+				saveBdTrustCache(city, bdTrustCache{Entries: []bdTrustCacheEntry{entry}})
+			case "digest cache":
+				entry.Path = filepath.Join(dir, "other")
+				saveBdTrustCache(city, bdTrustCache{Entries: []bdTrustCacheEntry{entry}})
+			case "vouch":
+				if err := writeBdVouch(city, bdVouch{
+					BinaryPath: id.Path, SHA256: sum, Inventory: inv.Name, InventorySet: set,
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			v, err := resolveBdInventory(city, bin, bdTrustOpts{})
+			if err != nil || v.Inventory != "" || v.Vouched || !strings.Contains(strings.Join(v.Diffs, " "), "SHA-256") {
+				t.Fatalf("same command tree with a different digest = %+v, %v; want a digest refusal", v, err)
+			}
+		})
+	}
+
+	t.Setenv("BD_BIN", bin)
+	if hold := splitBDFloorHold(); hold.notice() == "" {
+		t.Fatal("split init admitted a cloud-shaped binary with a different digest")
+	}
+}

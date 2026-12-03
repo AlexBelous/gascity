@@ -753,8 +753,10 @@ How a command gets through:
   no-value default, usage) with the visible projection of each pinned
   inventory: bd 1.3.2, bd 1.3.4 (bd 1.3.3 has the same tree), and the
   bd 1.3.0 Enterprise build at commit `77612097cec0`, and the bd 1.3.0
-  cloud build at commit `8e3f4f675ae0886cb24bb1a90662e8fa9438f64c`. A binary that
-  matches one is judged against that inventory; any other is refused, with a `gc_bd.refused` event and a
+  cloud build at commit `8e3f4f675ae0886cb24bb1a90662e8fa9438f64c`. The cloud
+  inventory also requires the deployed Linux binary’s pinned SHA-256 because
+  the upstream build has the same command tree. A refused binary produces a
+  `gc_bd.refused` event and a
   `gc doctor` error (check `bd-command-inventory`, which `gc start` also
   warns about). The inventory is bd's own command tree, hidden flags
   included, dumped from source by `internal/bdflags/inventorygen/generate.sh`

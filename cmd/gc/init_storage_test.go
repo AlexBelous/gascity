@@ -473,6 +473,7 @@ func TestInitStorageSplitJudgesTheBDByItsCommandTree(t *testing.T) {
 		{name: "OSS 1.3.2", version: "bd version 1.3.2 (9b65b9e19: HEAD@9b65b9e198ac)", inventory: "bd-1.3.2", wantSplit: true},
 		{name: "OSS 1.3.3 has 1.3.4's tree", version: "bd version 1.3.3 (e86e46fd4: HEAD@e86e46fd462c)", inventory: "bd-1.3.4", wantSplit: true},
 		{name: "OSS 1.3.4", version: "bd version 1.3.4 (7ef2fd05e: HEAD@7ef2fd05eb0c)", inventory: "bd-1.3.4", wantSplit: true},
+		{name: "the pinned cloud 1.3.0 build", version: "bd version 1.3.0 (8e3f4f6)", inventory: "bd-1.3.0-cloud-8e3f4f675ae0", wantSplit: true},
 		{name: "the pinned Enterprise 1.3.0 build", version: "bd version 1.3.0 (Enterprise dev, Observer unknown; 77612097cec0: enterprise@77612097cec0)", inventory: "bd-1.3.0-enterprise-77612097cec0", wantSplit: true},
 		{name: "an Enterprise build with no pinned tree", version: "bd version 1.3.0 (Enterprise dev, Observer unknown; d4c35678ec5e: enterprise@d4c35678ec5e)"},
 		{name: "an OSS main build reporting 1.3.2 with another tree", version: "bd version 1.3.2 (dev)"},

@@ -294,7 +294,7 @@ func initStorageLayout(cityPath string) (string, error) {
 // reports 1.3.0 and an OSS build from main reports 1.3.2 with another tree. On
 // top of that the floor holds OSS releases before 1.3.2 single-store (bd 1.3.1
 // has 1.3.2's tree): a binary reporting an older version is admitted only as
-// the pinned build its tree matched (the Enterprise 1.3.0 build). With no bd
+// the pinned build its tree matched. With no bd
 // at all there is nothing to judge, and the dependency check reports it.
 func splitBDFloorHold() initSplitHold {
 	bdPath, ok := initSplitBDPath()

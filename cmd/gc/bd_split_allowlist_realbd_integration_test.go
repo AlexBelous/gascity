@@ -24,6 +24,7 @@ import (
 	"testing"
 
 	"github.com/gastownhall/gascity/internal/bazeltest"
+	"github.com/gastownhall/gascity/internal/bdflags"
 	"github.com/gastownhall/gascity/internal/beads"
 	"github.com/gastownhall/gascity/internal/coordclass"
 )
@@ -456,5 +457,63 @@ func TestGcBdSplitJudgesMetadataAsTheStoresReadItBack(t *testing.T) {
 		if coordclass.Classify(cli) != coordclass.ClassWork || coordclass.Classify(nat) != coordclass.ClassGraph {
 			t.Errorf("%s is %s through the bd CLI and %s natively, want work and graph", id, coordclass.Classify(cli), coordclass.Classify(nat))
 		}
+	}
+}
+
+// TestCloudBdBurnMembers covers the vetted cloud build's --include-infra
+// behavior with real persistent, ephemeral and infrastructure children.
+func TestCloudBdBurnMembers(t *testing.T) {
+	if os.Getenv("GC_TEST_CLOUD_BD") != "1" {
+		t.Skip("requires the pinned cloud bd")
+	}
+	// realBdWorkspace selects this path before considering any PATH fallback.
+	bd := bazeltest.DataPath(t, "GC_TEST_PINNED_BD_BIN")
+	if bd == "" {
+		t.Fatal("set GC_TEST_PINNED_BD_BIN to the deployed cloud bd")
+	}
+	sum, err := fileSHA256(bd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum != bdCloudBinarySHA256 {
+		t.Fatalf("cloud bd %s SHA-256 = %s, want %s", bd, sum, bdCloudBinarySHA256)
+	}
+	t.Logf("selected cloud bd %s SHA-256 %s", bd, sum)
+	ws, read, must := realBdWorkspace(t)
+	must("config", "set", "types.custom", "agent")
+	root := realBdCreate(t, must, "--title", "root", "--type", "epic")
+	persistent := realBdCreate(t, must, "--title", "persistent", "--parent", root)
+	wisp := realBdCreate(t, must, "--title", "wisp", "--parent", root, "--ephemeral")
+	infra := realBdCreate(t, must, "--title", "infra", "--parent", root, "--type", "agent")
+	nested := realBdCreate(t, must, "--title", "nested", "--parent", persistent)
+	inv := bdflags.InventoryByName("bd-1.3.0-cloud-8e3f4f675ae0")
+	in := bdClassGuardInput{inv: inv, bdClassGuardDeps: bdClassGuardDeps{bdRead: read}}
+	members, err := in.bdBurnMembers([]string{root})
+	if err != nil {
+		t.Fatalf("listing: %v", err)
+	}
+	for _, id := range []string{root, persistent, wisp, infra, nested} {
+		if !slices.Contains(members, id) {
+			t.Errorf("missing %s in %v", id, members)
+		}
+	}
+	store := beads.NewBdStore(ws, func(_, _ string, args ...string) ([]byte, error) { return read(args...) })
+	deps := splitTestDeps(nil, func(id string) (beads.Bead, bdReadResult) {
+		b, err := store.Get(id)
+		if err != nil {
+			return beads.Bead{}, bdReadFailed
+		}
+		return b, bdReadFound
+	})
+	deps.inventory = func() (*bdflags.Inventory, error) { return inv, nil }
+	deps.bdRead = read
+	deps.bindingDependents = func(ids []string) (map[string][]string, error) {
+		if slices.Contains(ids, infra) {
+			return map[string][]string{infra: {"gcg-gate"}}, nil
+		}
+		return nil, nil
+	}
+	if g := bdClassFlipGuard(splitGuardTestCity(), ws, []string{"mol", "burn", root, "--force"}, deps); !strings.Contains(g.refusal, "gcg-gate") {
+		t.Fatalf("burn did not refuse infrastructure dependency: %q", g.refusal)
 	}
 }

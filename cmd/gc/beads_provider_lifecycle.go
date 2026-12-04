@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	goruntime "runtime"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
@@ -20,6 +21,7 @@ import (
 	"github.com/gastownhall/gascity/internal/beads"
 	"github.com/gastownhall/gascity/internal/beads/contract"
 	"github.com/gastownhall/gascity/internal/citylayout"
+	"github.com/gastownhall/gascity/internal/clock"
 	"github.com/gastownhall/gascity/internal/config"
 	"github.com/gastownhall/gascity/internal/doctor"
 	"github.com/gastownhall/gascity/internal/fsys"
@@ -1479,6 +1481,21 @@ func runProviderOwnedScopeLifecycleOpGuarded(parent context.Context, cityPath, s
 		"BEADS_DIR":               filepath.Join(scopeRoot, ".beads"),
 		"GC_BEADS_PROVIDER_OWNED": "1",
 	})
+	// This opt-in test-hooks trace records only the selected rig's stop actor.
+	if trace := os.Getenv("GC_TEST_RIG_STOP_TRACE"); trace != "" && op == "stop" && clock.TestHooksEnabled() && scopeRoot == os.Getenv("GC_TEST_RIG_STOP_ROOT") {
+		source := "unknown"
+		stack := string(debug.Stack())
+		switch {
+		case precondition != nil && strings.Contains(stack, "tickRetireSuspendedRigScopes"):
+			source = "guarded_tick"
+		case strings.Contains(stack, "reconcileCities") && strings.Contains(stack, "stopManagedCity"):
+			source = "supervisor_teardown"
+		}
+		if f, err := os.OpenFile(trace, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
+			fmt.Fprintf(f, "time=%s pid=%d source=%s\n", time.Now().UTC().Format(time.RFC3339Nano), os.Getpid(), source) //nolint:errcheck // best-effort diagnostic
+			_ = f.Close()
+		}
+	}
 	return runProviderOwnedOpStrict(parent, timeout, strings.TrimPrefix(provider, "exec:"), env, op)
 }
 

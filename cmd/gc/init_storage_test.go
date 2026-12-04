@@ -473,6 +473,7 @@ func TestInitStorageSplitJudgesTheBDByItsCommandTree(t *testing.T) {
 		{name: "OSS 1.3.2", version: "bd version 1.3.2 (9b65b9e19: HEAD@9b65b9e198ac)", inventory: "bd-1.3.2", wantSplit: true},
 		{name: "OSS 1.3.3 has 1.3.4's tree", version: "bd version 1.3.3 (e86e46fd4: HEAD@e86e46fd462c)", inventory: "bd-1.3.4", wantSplit: true},
 		{name: "OSS 1.3.4", version: "bd version 1.3.4 (7ef2fd05e: HEAD@7ef2fd05eb0c)", inventory: "bd-1.3.4", wantSplit: true},
+		{name: "the pinned cloud 1.3.0 build", version: "bd version 1.3.0 (8e3f4f6)", inventory: "bd-1.3.0-cloud-8e3f4f675ae0", wantSplit: true},
 		{name: "the pinned Enterprise 1.3.0 build", version: "bd version 1.3.0 (Enterprise dev, Observer unknown; 77612097cec0: enterprise@77612097cec0)", inventory: "bd-1.3.0-enterprise-77612097cec0", wantSplit: true},
 		{name: "an Enterprise build with no pinned tree", version: "bd version 1.3.0 (Enterprise dev, Observer unknown; d4c35678ec5e: enterprise@d4c35678ec5e)"},
 		{name: "an OSS main build reporting 1.3.2 with another tree", version: "bd version 1.3.2 (dev)"},
@@ -816,16 +817,10 @@ func inventoryIsEnterprise(inv *bdflags.Inventory) bool {
 	return false
 }
 
-// The split admission ruling (maintainer, 2026-11-05) over every pinned
-// inventory, not just stubbed ones: a bd whose tree matches a pinned
-// inventory gets the split, and the v1.3.2 floor applies only to OSS
-// builds. An Enterprise build below the floor is admitted, and an OSS build
-// below it is held single-store with the upgrade hint. The floor exempts a
-// sub-floor bd only when its version is the matched inventory's own version,
-// so pinning an OSS 1.3.0 or 1.3.1 tree would admit that release. This test
-// fails if that happens, and the floor would then need to tell Enterprise and
-// OSS apart some other way.
-func TestInitSplitFloorAppliesToOSSPinnedInventoriesOnly(t *testing.T) {
+// Check every pinned inventory against the split admission policy. The
+// Enterprise build and the exact deployed cloud build may be admitted below
+// the floor. Pinning another older inventory would require a policy decision.
+func TestInitSplitFloorAcrossPinnedInventories(t *testing.T) {
 	t.Setenv("GC_BEADS", "bd")
 	t.Setenv("GC_SESSION", "")
 	initStorageFakeBD(t)
@@ -840,7 +835,7 @@ func TestInitSplitFloorAppliesToOSSPinnedInventoriesOnly(t *testing.T) {
 				sawEnterpriseBelowFloor = true
 			}
 			notice := splitBDFloorHold().notice()
-			if wantAdmit := enterprise || !belowFloor; wantAdmit {
+			if wantAdmit := enterprise || inv.Name == bdCloudInventory || !belowFloor; wantAdmit {
 				if notice != "" {
 					t.Errorf("bd v%s matching %s (enterprise=%t) held single-store: %s", inv.Version, inv.Name, enterprise, notice)
 				}

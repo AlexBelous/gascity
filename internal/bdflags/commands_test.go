@@ -108,3 +108,18 @@ func TestInventoriesAreWellFormed(t *testing.T) {
 		t.Error("InventoryByName does not find the pinned inventories by id")
 	}
 }
+
+func TestCloudInventoryProvenance(t *testing.T) {
+	inv := InventoryByName("bd-1.3.0-cloud-8e3f4f675ae0")
+	if inv == nil {
+		t.Fatal("cloud bd inventory missing")
+	}
+	if inv.Provenance.Commit != "8e3f4f675ae0886cb24bb1a90662e8fa9438f64c" || inv.Provenance.BuildTags != "gms_pure_go" {
+		t.Fatalf("unexpected cloud bd provenance: %+v", inv.Provenance)
+	}
+	for _, command := range []string{"show", "update", "close"} {
+		if inv.Command(command) == nil {
+			t.Errorf("cloud bd inventory missing %s", command)
+		}
+	}
+}

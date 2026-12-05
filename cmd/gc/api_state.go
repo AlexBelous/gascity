@@ -108,12 +108,13 @@ type controllerState struct {
 	// re-parsing city.toml per request. Refreshed on every cfg swap; left
 	// at its prior value if a refresh load fails so the read never falls
 	// back to a nil-raw heuristic on a transient error.
-	rawCfg        *config.City
-	sp            runtime.Provider
-	cacheCtx      context.Context
-	beadStores    map[string]beads.Store
-	rigStoresGen  uint64      // names beadStores for the store epoch; bumped wherever beadStores is replaced
-	cityBeadStore beads.Store // city-level store for session beads
+	rawCfg                *config.City
+	observationGeneration uint64
+	sp                    runtime.Provider
+	cacheCtx              context.Context
+	beadStores            map[string]beads.Store
+	rigStoresGen          uint64      // names beadStores for the store epoch; bumped wherever beadStores is replaced
+	cityBeadStore         beads.Store // city-level store for session beads
 	// stores is the class handles over cityBeadStore and storageRoutes,
 	// re-minted when they change (city_stores.go).
 	stores storesEpochCache
@@ -1776,6 +1777,7 @@ func (cs *controllerState) update(cfg *config.City, sp runtime.Provider) {
 		cs.rawCfg = rawCfg
 	}
 	cs.sp = sp
+	cs.observationGeneration++
 	cs.usageSink = usageSink
 	oldRigStores = cs.beadStores
 	cs.beadStores = stores
@@ -1988,6 +1990,7 @@ func (cs *controllerState) updateConfigAndProviderOnly(cfg *config.City, sp runt
 		cs.rawCfg = rawCfg
 	}
 	cs.sp = sp
+	cs.observationGeneration++
 	cs.usageSink = usageSink
 	cs.mu.Unlock()
 }

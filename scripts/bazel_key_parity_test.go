@@ -27,6 +27,9 @@ import (
 // client's PATH (a bare --test_env=PATH) gives every machine its own keys.
 const bazelPinnedTestPath = "/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin"
 
+// Go build actions share one soft memory budget in every execution mode.
+const bazelGoMemoryLimit = "4GiB"
+
 // bazelNonKeyConfigs select how actions run, where results come from and
 // whether a result is reused or retried; none may change what an action is.
 // remote-exec and fork-cache are the remote modes (CI and pre-push); ci is
@@ -140,6 +143,7 @@ func checkBazelKeyParity(bazelrc string) []error {
 		modes[m] = 0
 	}
 	path := ""
+	memoryLimit := ""
 	for _, o := range parseBazelRC(bazelrc) {
 		if _, ok := modes[o.config]; ok {
 			modes[o.config]++
@@ -162,6 +166,9 @@ func checkBazelKeyParity(bazelrc string) []error {
 			if !set && !bazelClientEnvAllowed[envName] {
 				errs = append(errs, errors.New(o.command+" "+o.flag+" forwards the client's "+envName+" into action keys; pin a value"))
 			}
+			if o.command == "build" && name == "--action_env" && envName == "GOMEMLIMIT" {
+				memoryLimit = envValue
+			}
 			if name == "--test_env" && envName == "PATH" {
 				path = envValue
 			}
@@ -174,6 +181,9 @@ func checkBazelKeyParity(bazelrc string) []error {
 	}
 	if path != bazelPinnedTestPath {
 		errs = append(errs, errors.New(".bazelrc must end with an unconditional --test_env=PATH="+bazelPinnedTestPath+"; got "+strconv.Quote(path)))
+	}
+	if memoryLimit != bazelGoMemoryLimit {
+		errs = append(errs, errors.New(".bazelrc must pin build --action_env=GOMEMLIMIT="+bazelGoMemoryLimit+" for every mode; got "+strconv.Quote(memoryLimit)))
 	}
 	return errs
 }
@@ -214,7 +224,8 @@ func TestBazelKeyParity(t *testing.T) {
 	}
 
 	ep := "grpc" + "s://cache.example:8443"
-	good := "test --test_env=GC_TEST_REPO_ROOT\n" +
+	good := "build --action_env=GOMEMLIMIT=" + bazelGoMemoryLimit + "\n" +
+		"test --test_env=GC_TEST_REPO_ROOT\n" +
 		"test --test_env=PATH=" + bazelPinnedTestPath + "\n" +
 		"build:remote-exec --remote_timeout=3600 --noremote_upload_local_results\n" +
 		"build:remote-exec --remote_download_minimal --jobs=64\n" +
@@ -232,30 +243,34 @@ func TestBazelKeyParity(t *testing.T) {
 		t.Errorf("good fixture: %v", errs)
 	}
 	for name, rc := range map[string]string{
-		"bare PATH":             strings.Replace(good, "PATH="+bazelPinnedTestPath, "PATH", 1),
-		"other PATH":            strings.Replace(good, bazelPinnedTestPath, "/opt/go/bin:/usr/bin", 1),
-		"no PATH":               strings.Replace(good, "test --test_env=PATH="+bazelPinnedTestPath+"\n", "", 1),
-		"PATH re-forwarded":     good + "test --test_env=PATH\n",
-		"PATH only in config":   strings.Replace(good, "test --test_env=PATH=", "test:ci --test_env=PATH=", 1),
-		"client action env":     good + "build --action_env=HOME\n",
-		"client test env":       good + "test --test_env=USER\n",
-		"remote-exec test env":  good + "test:remote-exec --test_env=PATH=" + bazelPinnedTestPath + "\n",
-		"fork-cache define":     good + "build:fork-cache --define=gotags=x\n",
-		"remote-exec platform":  good + "build:remote-exec --extra_execution_platforms=//:rbe\n",
-		"exec properties":       good + "build:remote-exec --remote_default_exec_properties=OSFamily=linux\n",
-		"remote-exec config":    good + "build:remote-exec --config=other\n",
-		"strict env off":        good + "build:fork-cache --noincompatible_strict_action_env\n",
-		"no remote-exec":        strings.ReplaceAll(good, "build:remote-exec", "build:gone"),
-		"no fork-cache":         strings.ReplaceAll(good, "build:fork-cache", "build:gone"),
-		"no ci":                 strings.ReplaceAll(good, "test:ci", "test:gone"),
-		"ci PATH copy":          good + "test:ci --test_env=PATH=" + bazelPinnedTestPath + "\n",
-		"ci define":             good + "test:ci --define=gotags=x\n",
-		"ci test timeout":       good + "test:ci --test_timeout=1100\n",
-		"ci action env":         good + "build:ci --action_env=GOFLAGS=-mod=mod\n",
-		"no fresh":              strings.ReplaceAll(good, "test:fresh", "test:gone"),
-		"fresh define":          good + "test:fresh --define=gotags=x\n",
-		"fresh action env":      good + "build:fresh --action_env=GOFLAGS=-mod=mod\n",
-		"fresh other exec info": good + "test:fresh --modify_execution_info=GoLink=+no-remote\n",
+		"no Go memory budget":      strings.Replace(good, "build --action_env=GOMEMLIMIT="+bazelGoMemoryLimit+"\n", "", 1),
+		"changed Go memory budget": strings.Replace(good, "GOMEMLIMIT="+bazelGoMemoryLimit, "GOMEMLIMIT=off", 1),
+		"client Go memory budget":  strings.Replace(good, "GOMEMLIMIT="+bazelGoMemoryLimit, "GOMEMLIMIT", 1),
+		"CI-only Go memory budget": strings.Replace(good, "build --action_env=GOMEMLIMIT=", "build:ci --action_env=GOMEMLIMIT=", 1),
+		"bare PATH":                strings.Replace(good, "PATH="+bazelPinnedTestPath, "PATH", 1),
+		"other PATH":               strings.Replace(good, bazelPinnedTestPath, "/opt/go/bin:/usr/bin", 1),
+		"no PATH":                  strings.Replace(good, "test --test_env=PATH="+bazelPinnedTestPath+"\n", "", 1),
+		"PATH re-forwarded":        good + "test --test_env=PATH\n",
+		"PATH only in config":      strings.Replace(good, "test --test_env=PATH=", "test:ci --test_env=PATH=", 1),
+		"client action env":        good + "build --action_env=HOME\n",
+		"client test env":          good + "test --test_env=USER\n",
+		"remote-exec test env":     good + "test:remote-exec --test_env=PATH=" + bazelPinnedTestPath + "\n",
+		"fork-cache define":        good + "build:fork-cache --define=gotags=x\n",
+		"remote-exec platform":     good + "build:remote-exec --extra_execution_platforms=//:rbe\n",
+		"exec properties":          good + "build:remote-exec --remote_default_exec_properties=OSFamily=linux\n",
+		"remote-exec config":       good + "build:remote-exec --config=other\n",
+		"strict env off":           good + "build:fork-cache --noincompatible_strict_action_env\n",
+		"no remote-exec":           strings.ReplaceAll(good, "build:remote-exec", "build:gone"),
+		"no fork-cache":            strings.ReplaceAll(good, "build:fork-cache", "build:gone"),
+		"no ci":                    strings.ReplaceAll(good, "test:ci", "test:gone"),
+		"ci PATH copy":             good + "test:ci --test_env=PATH=" + bazelPinnedTestPath + "\n",
+		"ci define":                good + "test:ci --define=gotags=x\n",
+		"ci test timeout":          good + "test:ci --test_timeout=1100\n",
+		"ci action env":            good + "build:ci --action_env=GOFLAGS=-mod=mod\n",
+		"no fresh":                 strings.ReplaceAll(good, "test:fresh", "test:gone"),
+		"fresh define":             good + "test:fresh --define=gotags=x\n",
+		"fresh action env":         good + "build:fresh --action_env=GOFLAGS=-mod=mod\n",
+		"fresh other exec info":    good + "test:fresh --modify_execution_info=GoLink=+no-remote\n",
 	} {
 		if len(checkBazelKeyParity(rc)) == 0 {
 			t.Errorf("%s: expected an error for .bazelrc fixture:\n%s", name, rc)

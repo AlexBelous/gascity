@@ -250,11 +250,13 @@ becoming more useful as models improve — it becomes LESS useful instead.
 
 ## Build and test
 
-**Bazel is the build and test system, and `bazel test` is authoritative:**
-it is what CI gates on (`.github/workflows/bazel.yml`). Agents run tests
-only with `bazel test`, also while iterating on one package. Do not run
-`go test`: it skips nogo lint/vet, formatting, generated-artifact and policy
-targets, and a green `go test` is not evidence a change passes CI.
+**Bazel is authoritative for build/test.** Agents use only `bazel test`,
+even for one package; CI: `.github/workflows/bazel.yml`. `go test` skips
+nogo lint/vet, formatting, generated-artifact and policy gates; its pass
+is not CI evidence.
+
+Go compilation/nogo share `.bazelrc`'s `GOMEMLIMIT=4GiB` soft per-process
+budget through rules_go; bound aggregate memory separately.
 
 | Tier | Command (`make` alias) |
 |---|---|

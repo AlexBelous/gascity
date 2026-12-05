@@ -26,10 +26,13 @@ jobs:
           bd-version: ${{ env.BD_VERSION }}
           install-claude-cli: "false"
 
-      - name: Fetch the v1.5.0-rc1 tag for the split-storage upgrade scenario
-        # TestSplitStorageMigratedFormulaCompletes builds gc from this tag; the
-        # checkout above is shallow and tagless.
-        run: git fetch --no-tags --depth=1 origin +refs/tags/v1.5.0-rc1:refs/tags/v1.5.0-rc1
+      - name: Fetch pinned v1.5.0-rc1 source for the split-storage upgrade scenario
+        # The test builds gc from this local tag. Fetch the exact upstream
+        # annotated tag object so shallow checkouts of forks work too.
+        run: |
+          git fetch --no-tags --depth=1 https://github.com/gastownhall/gascity.git \
+            81d19ec0cb0317087b0d3f6111bf5436b95c3fa3:refs/tags/v1.5.0-rc1
+          test "$(git rev-parse --verify 'refs/tags/v1.5.0-rc1^{commit}')" = 5cc547ede3922cd3cdf2049b109ead78128a45f7
 
       - name: Tier B lifecycle tests
         env:

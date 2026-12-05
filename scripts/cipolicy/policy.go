@@ -391,7 +391,8 @@ const (
 	// needs.<job>.result env var per dependency that fails closed on anything
 	// but "success"; no new trigger, permission or secret.
 	// Remove the Ollama Cloud acceptance job and its Nightly summary entry.
-	expectedNightlyExecutionHash = "f58e28605b667b25e038bf4066bd22eda4042b881a66e4c50a43b6f737428b3b"
+	// Tier B fetches and verifies the exact upstream historical tag object.
+	expectedNightlyExecutionHash = "0be63db51e7d2cfb881965d093496fa86d622ae4c237d3c109c04278c2513855"
 	// Setup action: reviewed delta (Go module fetch resilience) is setup-go
 	// `cache: false` and one step right after it,
 	// `uses: ./.github/actions/go-mod-download`. Then the claude-version

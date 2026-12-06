@@ -219,6 +219,7 @@ becoming more useful as models improve — it becomes LESS useful instead.
 
 ## Code conventions
 
+- Drain store work before retiring suspended scopes.
 - Unit tests next to code: `config.go` → `config_test.go`
 - `t.TempDir()` for filesystem tests
 - Integration tests use `//go:build integration`
@@ -255,8 +256,8 @@ even for one package; CI: `.github/workflows/bazel.yml`. `go test` skips
 nogo lint/vet, formatting, generated-artifact and policy gates; its pass
 is not CI evidence.
 
-Go compilation/nogo share `.bazelrc`'s `GOMEMLIMIT=4GiB` soft per-process
-budget through rules_go; bound aggregate memory separately.
+Go compile/nogo use `.bazelrc`'s soft per-process `GOMEMLIMIT=4GiB`
+via rules_go; cap job memory separately.
 
 | Tier | Command (`make` alias) |
 |---|---|

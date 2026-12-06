@@ -65,6 +65,7 @@ jobs:
       run_shard: ${{ steps.gate.outputs.run_shard }}
       reason: ${{ steps.gate.outputs.reason }}
       mode: ${{ steps.mode.outputs.mode }}
+      test_matrix: ${{ steps.matrix.outputs.test_matrix }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
         with:
@@ -175,22 +176,60 @@ jobs:
           echo "mode=$mode" >> "$GITHUB_OUTPUT"
           echo "review-formulas Bazel mode: $mode (trusted=$trusted)"
 
+      - name: Select review formula runner matrix
+        id: matrix
+        env:
+          FORK_REPO: ${{ github.repository_owner_id != '255961667' }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          from pathlib import Path
+
+          cases = ["all"]
+          if os.environ["FORK_REPO"] == "true":
+              rc = Path(os.environ["GITHUB_WORKSPACE"]) / ".bazelrc"
+              selector = r"test:integration-review-formulas\s+--test_filter=\^\(([^()]*)\)\$"
+              matches = [m.group(1) for line in rc.read_text().splitlines()
+                         if (m := re.fullmatch(selector, line.strip()))]
+              if len(matches) != 1:
+                  raise SystemExit("expected one canonical review-formulas selector")
+              cases = matches[0].split("|")
+              if len(cases) != len(set(cases)) or any(
+                  re.fullmatch(r"Test[A-Za-z0-9_]+", case) is None for case in cases
+              ):
+                  raise SystemExit("review-formulas selector must contain unique literal test names")
+          matrix = {"include": [
+              {"test_case": case, "artifact_name": "review-formulas-testlogs" +
+               ("" if case == "all" else "-" + case)} for case in cases
+          ]}
+          with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
+              print("test_matrix=" + json.dumps(matrix, separators=(",", ":")), file=output)
+          PY
+
   # The six review-formula tests (scripts/test-integration-shard's
-  # formula_tests: .bazelrc test:integration-review-formulas) as one Bazel
-  # run of //test/integration:integration_test, executing on rbe-west. A
-  # trusted run (push, same-repo PR, same-repo dispatch) runs remotely;
+  # formula_tests: .bazelrc test:integration-review-formulas). Fork-local
+  # jobs isolate one canonical case per runner: their workflows must not
+  # compete for one small runner. Other modes keep the single Bazel run.
+  # The required summary still waits for every case and fails on any failure.
+  # A trusted run (push, same-repo PR, same-repo dispatch) runs remotely;
   # anything else (a fork head via the label dispatcher, or rbe-west off)
   # executes here with lookups in the anonymous read-only cache, as
   # bazel.yml's mode cache does; mode local (a fork repository's own CI)
   # executes here without them.
   review-formulas-shard:
-    name: Integration / review-formulas (bazel)
+    name: ${{ matrix.test_case == 'all' && 'Integration / review-formulas (bazel)' || format('Integration / review-formulas (bazel) / {0}', matrix.test_case) }}
     needs:
       - runner-policy
       - gate
     if: needs.gate.outputs.run_shard == 'true'
     runs-on: ${{ github.repository_owner_id != '255961667' && 'ubuntu-24.04' || needs.gate.outputs.mode == 'remote' && 'blacksmith-2vcpu-ubuntu-2404' || 'blacksmith-16vcpu-ubuntu-2404' }}
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix: ${{ fromJSON(needs.gate.outputs.test_matrix) }}
     permissions:
       contents: read
       issues: read # worker-env drift issues (tools/rbe/worker-env-drift)
@@ -253,14 +292,20 @@ jobs:
         run: mkdir -p /tmp/bt
       - name: bazel test (review formulas)
         if: steps.worker-env.outputs.pin-moved != 'true' || (github.repository_owner_id != '255961667' && needs.gate.outputs.mode == 'local')
+        env:
+          TEST_CASE: ${{ matrix.test_case }}
         run: |
-          bazel test --config=ci --config=integration-review-formulas --keep_going \
+          extra=()
+          if [ "$TEST_CASE" != all ]; then
+            extra+=(--test_filter="^${TEST_CASE}$" --test_sharding_strategy=disabled --test_env=GO_TEST_WRAP_TESTV=1)
+          fi
+          bazel test --config=ci --config=integration-review-formulas --keep_going "${extra[@]}" \
             //test/integration:integration_test
       - name: Upload test logs
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: review-formulas-testlogs
+          name: ${{ matrix.artifact_name }}
           path: |
             bazel-testlogs/**/test.log
             bazel-testlogs/**/test.xml

@@ -69,15 +69,18 @@ func assertQuiescentReaderRetired(t *testing.T, cr *CityRuntime, logPath string)
 }
 
 func TestBeadsQuiescenceRetiresOnlyAfterAnInFlightCacheReconcileFinishes(t *testing.T) {
-	// Both cases retire through city quiescence; rig-only retirement (tickRetireSuspendedRigScopes) does not yet consult store work.
-	for _, scope := range []string{"city-gate", "rig-gate"} {
+	// A rig-only suspension must drain its earlier readers just like a city suspension.
+	for _, scope := range []string{"city-gate", "rig-gate", "suspended-rig"} {
 		t.Run(scope, func(t *testing.T) {
 			cr, _, _, logPath := quiescenceRuntime(t, "")
-			cr.cfg.Workspace.SuspendedOnStart = true
+			cr.cfg.Workspace.SuspendedOnStart = scope != "suspended-rig"
+			if scope == "suspended-rig" {
+				cr.cfg.Rigs[0].SuspendedOnStart = true
+			}
 			cs := &controllerState{beadsQuiescent: new(atomic.Bool)}
 			cr.cs = cs
 			option := cs.reconcileGate()
-			if scope == "rig-gate" {
+			if scope != "city-gate" {
 				option = cs.rigReconcileGate("r1")
 			}
 			gate := newQuiescenceReadGate(beads.NewMemStore())
@@ -94,11 +97,32 @@ func TestBeadsQuiescenceRetiresOnlyAfterAnInFlightCacheReconcileFinishes(t *test
 			})
 			awaitClose(t, gate.entered, "cache reconcile entering its backing read")
 
-			assertQuiescentReaderNotRetired(t, cr, logPath, "a cache reconcile was still reading")
+			if scope == "suspended-rig" {
+				cs.setSuspendedRigs(map[string]bool{"r1": true})
+				p := &tickPass{ctx: context.Background(), sessionBeads: newSessionBeadSnapshotFromInfos(nil)}
+				for range 3 {
+					cr.tickRetireSuspendedRigScopes(p)
+				}
+				if ops := providerOpsLogged(t, logPath); ops != "" {
+					t.Fatalf("rig stopped while its cache reconcile was still reading: %q", ops)
+				}
+			} else {
+				assertQuiescentReaderNotRetired(t, cr, logPath, "a cache reconcile was still reading")
+			}
 
 			gate.unblock()
 			awaitClose(t, done, "cache reconcile finishing")
-			assertQuiescentReaderRetired(t, cr, logPath)
+			if scope == "suspended-rig" {
+				p := &tickPass{ctx: context.Background(), sessionBeads: newSessionBeadSnapshotFromInfos(nil)}
+				for range 3 {
+					cr.tickRetireSuspendedRigScopes(p)
+				}
+				if ops := providerOpsLogged(t, logPath); ops != "stop" {
+					t.Fatalf("rig stops after its reader finished = %q, want exactly one stop", ops)
+				}
+			} else {
+				assertQuiescentReaderRetired(t, cr, logPath)
+			}
 		})
 	}
 }

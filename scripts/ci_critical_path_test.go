@@ -31,8 +31,9 @@ type ciCriticalPathJob struct {
 }
 
 type ciCriticalPathJobStrategy struct {
-	FailFast *bool                   `yaml:"fail-fast"`
-	Matrix   ciCriticalPathJobMatrix `yaml:"matrix"`
+	MaxParallel int                     `yaml:"max-parallel"`
+	FailFast    *bool                   `yaml:"fail-fast"`
+	Matrix      ciCriticalPathJobMatrix `yaml:"matrix"`
 }
 
 type ciCriticalPathJobMatrix struct {
@@ -1098,7 +1099,7 @@ func (n *ciCriticalPathNeeds) UnmarshalYAML(node *yaml.Node) error {
 
 func (m *ciCriticalPathJobMatrix) UnmarshalYAML(node *yaml.Node) error {
 	if node.Kind == yaml.ScalarNode {
-		if node.Value != "${{ fromJSON(needs.mac-acceptance-plan.outputs.matrix) }}" && node.Value != "${{ fromJSON(needs.mac-unit-plan.outputs.matrix) }}" {
+		if node.Value != "${{ fromJSON(needs.mac-acceptance-plan.outputs.matrix) }}" && node.Value != "${{ fromJSON(needs.mac-unit-plan.outputs.matrix) }}" && node.Value != "${{ fromJSON(needs.gate.outputs.test_matrix) }}" {
 			return errors.New("unsupported scalar matrix expression")
 		}
 		m.Expression = node.Value

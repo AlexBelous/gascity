@@ -50,6 +50,12 @@ test --test_env=GC_TEST_REPO_ROOT
 # their GOROOT there (`sudo ln -s "$(go env GOROOT)" /usr/local/go`).
 test --test_env=PATH=/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin
 
+# Keep large Go compiler and nogo heaps below constrained runners' budgets.
+# This is a soft, per-process Go runtime budget, not the job's cgroup limit.
+# rules_go_go_memory_limit.patch forwards this value to the Go actions.
+# Pin it for every phase and cache mode so action keys remain consistent.
+build --action_env=GOMEMLIMIT=4GiB
+
 # The pinned remote-worker host in every action key: //platforms:rbe_worker's
 # worker-env exec property is the sha256 of its manifest, and rbe-west's
 # schedulers run an action only on a worker that measured that host

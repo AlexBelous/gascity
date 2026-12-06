@@ -1787,6 +1787,48 @@ func TestForkRepositoryCINeverReadsRBECache(t *testing.T) {
 	if got := decide.Env["FORK_REPO"]; got != multiLaneForkRepoValue {
 		t.Errorf("review-formulas.yml mode step env FORK_REPO = %q, want %q", got, multiLaneForkRepoValue)
 	}
+	var matrixStep *ciCriticalPathStep
+	for i, step := range rf.Jobs["gate"].Steps {
+		if step.ID == "matrix" {
+			matrixStep = &rf.Jobs["gate"].Steps[i]
+		}
+	}
+	if matrixStep == nil {
+		t.Fatal("review-formulas.yml gate job has no matrix step")
+	}
+	if matrixStep.Env["FORK_REPO"] != multiLaneForkRepoValue {
+		t.Fatal("review-formulas matrix must use the same fork identity as execution mode")
+	}
+	if rf.Jobs["gate"].Outputs["test_matrix"] != "${{ steps.matrix.outputs.test_matrix }}" {
+		t.Fatal("review-formulas gate must publish the generated matrix")
+	}
+	shard := rf.Jobs["review-formulas-shard"]
+	if shard.Strategy.Matrix.Expression != "${{ fromJSON(needs.gate.outputs.test_matrix) }}" ||
+		shard.Strategy.MaxParallel != 2 || shard.Strategy.FailFast == nil || *shard.Strategy.FailFast {
+		t.Fatal("review-formulas must run the full generated matrix, bounded to two runners without fail-fast")
+	}
+	if shard.TimeoutMinutes != "45" || rf.Jobs["review-formulas"].Name != "Integration / review-formulas" {
+		t.Fatal("review-formulas must preserve the existing timeout and required summary name")
+	}
+	var invocation, upload *ciCriticalPathStep
+	for i, step := range shard.Steps {
+		if step.Name == "bazel test (review formulas)" {
+			invocation = &shard.Steps[i]
+		}
+		if step.Name == "Upload test logs" {
+			upload = &shard.Steps[i]
+		}
+	}
+	if invocation == nil || invocation.Env["TEST_CASE"] != "${{ matrix.test_case }}" ||
+		!strings.Contains(invocation.Run, `--test_filter="^${TEST_CASE}$"`) ||
+		!strings.Contains(invocation.Run, "--test_sharding_strategy=disabled") ||
+		!strings.Contains(invocation.Run, "--test_env=GO_TEST_WRAP_TESTV=1") {
+		t.Fatal("fork review jobs must execute and report exactly their matrix case")
+	}
+	if upload == nil || upload.With["name"] != "${{ matrix.artifact_name }}" {
+		t.Fatal("review matrix jobs must use their distinct artifact names")
+	}
+	formulaTests := shardScriptTests(t, readFile(t, repoRoot(t), "scripts/test-integration-shard"), "formula_tests")
 	for _, c := range []struct {
 		name     string
 		env      map[string]string
@@ -1799,22 +1841,65 @@ func TestForkRepositoryCINeverReadsRBECache(t *testing.T) {
 		{"fork repository's own push", map[string]string{"EVENT_NAME": "push", "FORK_REPO": "true", "REPO": "someone/gascity", "RBE_VAR_ON": "false", "HAS_EXECUTOR": "false"}, "local"},
 		{"fork repository's own push, var and secret somehow", map[string]string{"EVENT_NAME": "push", "FORK_REPO": "true", "REPO": "someone/gascity"}, "local"},
 		{"fork repository's own PR", map[string]string{"EVENT_NAME": "pull_request", "FORK_REPO": "true", "REPO": "someone/gascity", "PR_HEAD_REPO": "someone/gascity", "HAS_EXECUTOR": "false"}, "local"},
+		{"fork rejects empty selector", map[string]string{"FORK_REPO": "true", "MATRIX_BAD_RC": "test:integration-review-formulas --test_filter=^()$\n"}, "local"},
+		{"fork rejects duplicate selector cases", map[string]string{"FORK_REPO": "true", "MATRIX_BAD_RC": "test:integration-review-formulas --test_filter=^(TestA|TestA)$\n"}, "local"},
 	} {
 		dir := t.TempDir()
 		output, summary := filepath.Join(dir, "output"), filepath.Join(dir, "summary")
 		env := map[string]string{
 			"FORK_REPO": "false", "RBE_VAR_ON": "true", "HAS_EXECUTOR": "true", "EVENT_NAME": "push",
 			"PR_HEAD_REPO": "", "DISPATCH_HEAD_REPO": "", "REPO": "gastownhall/gascity",
-			"GITHUB_OUTPUT": output, "GITHUB_STEP_SUMMARY": summary,
+			"GITHUB_OUTPUT": output, "GITHUB_STEP_SUMMARY": summary, "GITHUB_WORKSPACE": repoRoot(t),
 		}
 		maps.Copy(env, c.env)
-		if out, err := runWorkflowStepScript(t, dir, decide.Run, env); err != nil {
-			t.Errorf("%s: review-formulas mode step: %v\n%s", c.name, err, out)
+		if badRC := c.env["MATRIX_BAD_RC"]; badRC != "" {
+			if err := os.WriteFile(filepath.Join(dir, ".bazelrc"), []byte(badRC), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			env["GITHUB_WORKSPACE"] = dir
+		}
+		scriptOutput, scriptErr := runWorkflowStepScript(t, dir, decide.Run+"\n"+matrixStep.Run, env)
+		if c.env["MATRIX_BAD_RC"] != "" {
+			if scriptErr == nil {
+				t.Errorf("%s: invalid canonical selector was accepted", c.name)
+			}
+			continue
+		}
+		if scriptErr != nil {
+			t.Errorf("%s: review-formulas mode/matrix step: %v\n%s", c.name, scriptErr, scriptOutput)
 			continue
 		}
 		mode, _ := readStepOutput(t, output, "mode")
 		if mode != c.wantMode {
 			t.Errorf("%s: review-formulas mode %q, want %q", c.name, mode, c.wantMode)
+		}
+		rawMatrix, _ := readStepOutput(t, output, "test_matrix")
+		var generated struct {
+			Include []struct {
+				TestCase     string `json:"test_case"`
+				ArtifactName string `json:"artifact_name"`
+			} `json:"include"`
+		}
+		if err := json.Unmarshal([]byte(rawMatrix), &generated); err != nil {
+			t.Fatalf("%s: invalid review matrix: %v", c.name, err)
+		}
+		wantCases := []string{"all"}
+		if c.wantMode == "local" {
+			wantCases = formulaTests
+		}
+		var gotCases []string
+		for _, entry := range generated.Include {
+			gotCases = append(gotCases, entry.TestCase)
+			wantArtifact := "review-formulas-testlogs"
+			if entry.TestCase != "all" {
+				wantArtifact += "-" + entry.TestCase
+			}
+			if entry.ArtifactName != wantArtifact {
+				t.Errorf("%s: artifact %q, want %q", c.name, entry.ArtifactName, wantArtifact)
+			}
+		}
+		if !slices.Equal(gotCases, wantCases) {
+			t.Errorf("%s: matrix cases %v, want the complete canonical set %v", c.name, gotCases, wantCases)
 		}
 		s, _ := os.ReadFile(summary)
 		if said := strings.Contains(string(s), "Fork repository's own CI (someone/gascity): local, no rbe-cache"); said != (c.wantMode == "local") {

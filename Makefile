@@ -880,7 +880,7 @@ test-acceptance-all: test-acceptance test-bd-cli-contract test-acceptance-b test
 
 ## test-integration: integration-tagged suites as bazel.yml's integration lanes run them (bazel test --config=integration)
 test-integration: bazel-tmpdir
-	$(BAZEL_TEST) --config=integration //test:integration_packages //test/integration:integration_test
+	$(BAZEL_TEST) --config=integration //test:integration_packages //test/integration:integration_test //internal/runtime/procobserver:procobserver_test
 
 ## test-integration-go: run all tests including integration (tmux, etc.) with plain go test
 test-integration-go:

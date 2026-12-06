@@ -153,7 +153,8 @@ running it. The selector is `scripts/affected-preflight`.
 `GO_TEST_BUDGET` (default `15m`) bounds the `go test` step, and a clone
 without an `origin/HEAD` symref should pass `AFFECTED_BASE=origin/main`.
 
-`//go:build integration` tests outside `test/integration` run in the
+`//go:build integration` tests outside `test/integration` and
+`internal/runtime/procobserver` run in the
 `integration-packages` lane, the Bazel form of `go test -tags integration`
 with `GC_FAST_UNIT=0`:
 
@@ -167,9 +168,12 @@ lane (`bazel test --config=integration //test/integration:integration_smoke_test
 a `go_variant_test` over `integration_test` whose `args` carries the filter):
 the bdstore and REST smoke tests `scripts/test-integration-shard` names. The
 full suite runs evidence-only on pushes until its flaky tests are fixed.
+The same smoke lane also runs `//internal/runtime/procobserver:procobserver_test`
+under the integration configuration to exercise the observer socket transport.
 
-`make bazel-sync` lists every package with an integration-tagged file (or a
-`GC_FAST_UNIT=0` process gate) in that suite. Tools those tests run by name
+`make bazel-sync` lists packages with an integration-tagged file (or a
+`GC_FAST_UNIT=0` process gate) in the package suite unless they have another
+integration lane. Tools those tests run by name
 come from pinned data deps, not the host: a go_test passes their
 `$(rootpath)`s in `GC_TEST_TOOL_PATHS` (prepended to `PATH` by
 `internal/testenv`), and Bazel-built helper binaries by `$(rootpath)` in an

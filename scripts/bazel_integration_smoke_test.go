@@ -123,7 +123,7 @@ func TestIntegrationSmokeLaneMatchesShardScript(t *testing.T) {
 	if got := integrationSmokeTestArgs(t, root); got != want {
 		t.Errorf("test/integration/BUILD.bazel integration_smoke_test args\n  %s\nwant (from scripts/test-integration-shard)\n  %s", got, want)
 	}
-	if got, want := multiLaneCommands["integration-smoke"], "test --config=ci --config=integration --keep_going //test/integration:integration_smoke_test"; got != want {
+	if got, want := multiLaneCommands["integration-smoke"], "test --config=ci --config=integration --keep_going //test/integration:integration_smoke_test //internal/runtime/procobserver:procobserver_test"; got != want {
 		t.Errorf("integration-smoke lane command %q, want %q", got, want)
 	}
 	for _, name := range tests {

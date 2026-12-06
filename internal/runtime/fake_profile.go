@@ -69,6 +69,7 @@ type ProfileBackend interface {
 	ListingAttestation
 	LivenessObserver
 	LivenessObserverWithError
+	ProcessRootTracker
 	ProcessTableScanner
 	ProgramCaptureHealer
 	ProgramStatusHoldProvider
@@ -122,6 +123,7 @@ func NewFakeProfile(p Profile, b ProfileBackend) Provider {
 			ListingAttestation:            b,
 			LivenessObserver:              b,
 			LivenessObserverWithError:     b,
+			ProcessRootTracker:            b,
 			ProcessTableScanner:           b,
 			ProgramCaptureHealer:          b,
 			ProgramStatusHoldProvider:     b,
@@ -141,7 +143,7 @@ func NewFakeProfile(p Profile, b ProfileBackend) Provider {
 			commandScopeTrait:             commandScopeTrait{},
 		}
 	case ProfileACP:
-		return acpProfile{core, b, b, b, b, b, b, b, b, b, b, b, freshTrait{}, sidecarTrait{}, timed, transportTrait{}, localTranscriptTrait{}}
+		return acpProfile{core, b, b, b, b, b, b, b, b, b, b, b, b, freshTrait{}, sidecarTrait{}, timed, transportTrait{}, localTranscriptTrait{}}
 	case ProfileSubprocess:
 		return subprocessProfile{core, b, b, b, b, freshTrait{}, sidecarTrait{}, timed, localTranscriptTrait{}}
 	case ProfileHerdr:
@@ -271,6 +273,7 @@ type (
 		ListingAttestation
 		LivenessObserver
 		LivenessObserverWithError
+		ProcessRootTracker
 		ProcessTableScanner
 		ProgramCaptureHealer
 		ProgramStatusHoldProvider
@@ -297,6 +300,7 @@ type (
 		InteractionProvider
 		ListingAttestation
 		LivenessObserverWithError
+		ProcessRootTracker
 		ProcessTableScanner
 		SessionEventProvider
 		TurnEventProvider
@@ -500,6 +504,30 @@ func (t execObserveTrait) V2Readiness() ([]string, error) {
 type FullFake struct{ *Fake }
 
 var _ ProfileBackend = FullFake{}
+
+// TrackProcessRoots reads the fake provider's session metadata and synthetic
+// pane PID. Several sessions share that PID in Fake, so BindProcessEvidence
+// rejects the ambiguous snapshot. Tests modeling multiple owner PIDs can
+// override this method on an embedded FullFake.
+func (f FullFake) TrackProcessRoots(roots []LiveRuntime) ([]LiveRuntime, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.Calls = append(f.Calls, Call{Method: "TrackProcessRoots"})
+	if f.broken || f.ListingUnattested {
+		return nil, ErrRuntimeUnavailable
+	}
+	handles := make([]ProcessHandle, 0, len(f.sessions))
+	for name := range f.sessions {
+		if f.Zombies[name] {
+			return nil, fmt.Errorf("session %q has no live owner PID", name)
+		}
+		if err := f.GetMetaErrors[name]["GC_SESSION_ID"]; err != nil {
+			return nil, err
+		}
+		handles = append(handles, ProcessHandle{Name: name, SessionID: f.meta[name]["GC_SESSION_ID"], PID: fakePaneRootPID})
+	}
+	return BindProcessEvidence(roots, handles)
+}
 
 // liveness reads name's state: running while started, alive unless a
 // zombie. A broken fake's read fails.

@@ -50,6 +50,7 @@ var unforwarded = map[string]map[string]struct{ Class, Reason, Bead string }{
 		"InventoryProvider":            {"deliberate", "as auto's", ""},
 		"SharedListing":                {"deliberate", "as auto's", ""},
 		"LocalTranscriptProvider":      {"deliberate", "as auto's", ""},
+		"ProcessRootTracker":           {"deliberate", "host PID evidence covers only the tmux leaf; ObserveProcessEvidence must report incomplete for a hybrid that also hosts sessions in Kubernetes", ""},
 		"ProgramCaptureHealer":         {"deliberate", "as auto's", ""},
 		"ProgramStatusHoldProvider":    {"deliberate", "as auto's", ""},
 		"ProgramStatusProvider":        {"deliberate", "as auto's", ""},

@@ -137,6 +137,12 @@ cmd_gc_integration_tests=(
   TestCloudBdBurnMembers
   TestCmdGCIntegrationNudgeStatusPreservesAvailableStore
   TestControllerDiscoversAddedCronOrderWithoutRestart
+  TestControllerObservationForgedJSONCannotReplacePeerProof
+  TestControllerObservationLegacySharedDispatcher
+  TestControllerObservationSerializedConsumerRelay
+  TestControllerObservationSocketRelay
+  TestControllerV3RelayClosingCancellation
+  TestControllerV3RelayPreservesBytesAndPeerFence
   TestGcBdBurnAndWispGCJudgesReadRealBd
   TestGcBdBurnJudgeCoversAProxiedServerCascade
   TestGcBdCreateGraphJudgeFactsRealBd

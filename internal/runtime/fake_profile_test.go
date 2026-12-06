@@ -65,6 +65,7 @@ var optionalInterfaces = map[string]reflect.Type{
 	"LocalTranscriptProvider":         reflect.TypeFor[runtime.LocalTranscriptProvider](),
 	"LivenessObserver":                reflect.TypeFor[runtime.LivenessObserver](),
 	"LivenessObserverWithError":       reflect.TypeFor[runtime.LivenessObserverWithError](),
+	"ProcessRootTracker":              reflect.TypeFor[runtime.ProcessRootTracker](),
 	"ProcessTableScanner":             reflect.TypeFor[runtime.ProcessTableScanner](),
 	"ProgramCaptureHealer":            reflect.TypeFor[runtime.ProgramCaptureHealer](),
 	"ProgramStatusHoldProvider":       reflect.TypeFor[runtime.ProgramStatusHoldProvider](),
@@ -235,6 +236,34 @@ func TestFakeProfilesMatchTheirBackends(t *testing.T) {
 		if got, want := traits(fake), traits(backend); got != want {
 			t.Errorf("profile %s (%T) answers %s; its backend answers %s", p, backend, got, want)
 		}
+	}
+}
+
+func TestFullFakeProcessRootsRequireProviderIdentity(t *testing.T) {
+	f := runtime.FullFake{Fake: runtime.NewFake()}
+	cfg := runtime.Config{Env: map[string]string{"GC_SESSION_ID": "s1"}}
+	if err := f.Start(t.Context(), "agent", cfg); err != nil {
+		t.Fatal(err)
+	}
+	roots, err := f.FindRuntimesBySessionID("s1")
+	if err != nil || len(roots) != 1 {
+		t.Fatalf("scan: %+v, %v", roots, err)
+	}
+	if _, err := f.TrackProcessRoots(roots); err == nil {
+		t.Fatal("accepted root without provider SID")
+	}
+	if err := f.SetMeta("agent", "GC_SESSION_ID", "s1"); err != nil {
+		t.Fatal(err)
+	}
+	orphan := roots[0]
+	orphan.PID++
+	got, err := f.TrackProcessRoots(append(roots, orphan))
+	if err != nil || len(got) != 2 || !got[0].IsTracked || got[0].ProviderName != "agent" || got[1].IsTracked || got[1].ProviderName != "" {
+		t.Fatalf("tracked roots: %+v, %v", got, err)
+	}
+	f.Zombies["agent"] = true
+	if _, err := f.TrackProcessRoots(roots); err == nil {
+		t.Fatal("accepted dead owner PID")
 	}
 }
 

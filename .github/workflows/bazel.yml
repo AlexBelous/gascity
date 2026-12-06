@@ -23,16 +23,15 @@
 #   - the rbe job's lane list (event and mode) decides which lanes start;
 #     every mode starts unit and acceptance, so the gate never passes a run
 #     that tested nothing (an empty lane list fails it);
-#   - integration-packages runs every package's `//go:build integration`
+#   - integration-packages runs the remaining packages' `//go:build integration`
 #     tests and GC_FAST_UNIT=0 process tests outside //test/integration
 #     (//test:integration_packages, tools/bazel/integration_suite.py) and
 #     gates, in every mode (fork PRs included: no network needed);
 #   - integration-smoke runs //test/integration's bdstore and REST smoke
 #     tests (scripts/test-integration-shard's bdstore_tests and
 #     rest_smoke_tests; test/integration/BUILD.bazel
-#     integration_smoke_test, a go_variant_test) and gates, in
-#     every mode: they
-#     never failed in 33 main runs of the full suite, which is still flaky;
+#     integration_smoke_test, a go_variant_test) plus the procobserver
+#     Unix transport tests. The lane gates in every mode;
 #   - split-strict runs cmd/gc and internal/api under the split-strict
 #     projection gate (GC_TEST_SPLIT_STRICT=1) and gates. It starts in mode
 #     remote only: on the nightly schedule, on dispatch (RC Gate included),
@@ -350,9 +349,8 @@ jobs:
           # Evidence-only until G3: agent-flow tests depend on ambient
           # agent-template resolution (product-side fix, D13).
           integration='{"lane":"integration","cmd":"test --config=ci --config=integration --keep_going //test/integration:integration_test'"$fresh"'","evidence-only":true}'
-          # Gating. Every package's integration-tagged and GC_FAST_UNIT=0
-          # tests outside //test/integration (scripts/test-integration-shard's
-          # packages-* shards).
+          # Gating package tests within the two-wave budget. The procobserver
+          # socket tests run in the smoke lane below.
           packages='{"lane":"integration-packages","cmd":"test --config=ci --config=integration-packages --keep_going //test:integration_packages'"$fresh"'"}'
           # Gating. The integration suite's bdstore and REST smoke tests
           # (scripts/test-integration-shard bdstore_tests + rest_smoke_tests:
@@ -360,7 +358,7 @@ jobs:
           # dedicated go_variant_test target rather than a global
           # --test_filter (GA-1), so --config=integration alone no longer
           # filters anything.
-          smoke='{"lane":"integration-smoke","cmd":"test --config=ci --config=integration --keep_going //test/integration:integration_smoke_test'"$fresh"'"}'
+          smoke='{"lane":"integration-smoke","cmd":"test --config=ci --config=integration --keep_going //test/integration:integration_smoke_test //internal/runtime/procobserver:procobserver_test'"$fresh"'"}'
           # Gating: cmd/gc and internal/api under the split-strict projection
           # gate (GC_TEST_SPLIT_STRICT=1; the manual gc_split_strict_test and
           # api_split_strict_test targets). Its ratchet fails a run that

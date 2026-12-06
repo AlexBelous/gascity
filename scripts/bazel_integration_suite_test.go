@@ -74,6 +74,9 @@ func TestIntegrationSuiteListsEveryPackageTheIntegrationBuildChanges(t *testing.
 		"test/integration/a_test.go":         "//go:build integration\n\npackage integration\n",
 		"test/acceptance/tier_b/BUILD.bazel": goTestBuild("tier_b_test"),
 		"test/acceptance/tier_b/a_test.go":   "//go:build integration\n\npackage tierb\n",
+
+		"internal/runtime/procobserver/BUILD.bazel":    goTestBuild("procobserver_test"),
+		"internal/runtime/procobserver/socket_test.go": "//go:build integration\n\npackage procobserver\n",
 	})
 
 	if output, err := runIntegrationSuite(t, root, "--check"); err == nil {
@@ -99,7 +102,7 @@ func TestIntegrationSuiteListsEveryPackageTheIntegrationBuildChanges(t *testing.
 	if strings.Contains(got, "//tagged:tagged_other_tests") {
 		t.Errorf("suite lists a test_suite not named *_integration_solo_tests:\n%s", got)
 	}
-	for _, pkg := range []string{"plain", "othertag", "fixture", "own", "nobuild", "test/integration", "test/acceptance"} {
+	for _, pkg := range []string{"plain", "othertag", "fixture", "own", "nobuild", "test/integration", "test/acceptance", "internal/runtime/procobserver"} {
 		if strings.Contains(got, "\"//"+pkg) {
 			t.Errorf("suite lists %s:\n%s", pkg, got)
 		}

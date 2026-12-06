@@ -153,6 +153,7 @@ func startControllerSocket(
 	reloadReqCh chan reloadRequest,
 	convergenceReqCh chan convergenceRequest,
 	wake *controllerWake,
+	options ...controllerSocketOptions,
 ) (net.Listener, error) {
 	if !hostingMode.known() {
 		return nil, fmt.Errorf("starting controller socket: invalid hosting mode %q", hostingMode)
@@ -172,7 +173,7 @@ func startControllerSocket(
 			if err != nil {
 				return // listener closed
 			}
-			go handleControllerConn(conn, cityPath, hostingMode, cancelFn, forceShutdown, dirty, reloadReqCh, convergenceReqCh, wake)
+			go handleControllerConn(conn, cityPath, hostingMode, cancelFn, forceShutdown, dirty, reloadReqCh, convergenceReqCh, wake, options...)
 		}
 	}()
 	return lis, nil
@@ -203,15 +204,17 @@ func handleControllerConn(
 	reloadReqCh chan reloadRequest,
 	convergenceReqCh chan convergenceRequest,
 	wake *controllerWake,
+	options ...controllerSocketOptions,
 ) {
 	defer conn.Close()                                 //nolint:errcheck // best-effort cleanup
 	conn.SetDeadline(time.Now().Add(95 * time.Second)) //nolint:errcheck // symmetric read+write deadline; 5s margin over 30s enqueue + 60s reply
-	scanner := bufio.NewScanner(conn)
-	// Increase scanner buffer for convergence commands which may carry large payloads.
-	scanner.Buffer(make([]byte, 64*1024), 1024*1024)
-	if scanner.Scan() {
-		line := scanner.Text()
+	reader := bufio.NewReaderSize(conn, 64*1024)
+	lineBytes, readErr := readControllerCommandLine(reader)
+	if readErr == nil {
+		line := string(lineBytes)
 		switch {
+		case line == controllerObservationCommand:
+			handleControllerObservationV3(conn, reader, cityPath, options)
 		case line == "stop":
 			cancelFn()
 			conn.Write([]byte("ok\n")) //nolint:errcheck // best-effort ack
@@ -1551,7 +1554,8 @@ func runController(
 
 	sockPath := controllerSocketPath(cityPath)
 	forceShutdown := &atomic.Bool{}
-	lis, err := startControllerSocket(cityPath, controllerHostingStandalone, cancel, forceShutdown, wiring.configDirty, wiring.reloadReqCh, wiring.convergenceReqCh, wiring.wake)
+	observer := newControllerObservationServiceV3(ctx, cityPath)
+	lis, err := startControllerSocket(cityPath, controllerHostingStandalone, cancel, forceShutdown, wiring.configDirty, wiring.reloadReqCh, wiring.convergenceReqCh, wiring.wake, controllerSocketOptions{observeV3: observer.observe})
 	if err != nil {
 		fmt.Fprintf(stderr, "gc start: %v\n", err) //nolint:errcheck // best-effort stderr
 		return 1
@@ -1632,6 +1636,7 @@ func runController(
 	cs.services = cr.svc
 	cs.emergencyCh = make(chan emergency.Record, 64)
 	cr.setControllerState(cs)
+	observer.install(cs)
 
 	// One-time startup hygiene: release stale runtime name claims held by
 	// closed configured named-session beads so on-demand respawn is not blocked

@@ -141,7 +141,9 @@ func spawnGuardTestTmuxServer(t *testing.T, socketRoot string) (string, int) {
 	}
 	socketPath := filepath.Join(socketDir, "test-city")
 	env := append(os.Environ(), "TMUX_TMPDIR="+socketRoot)
-	newSession := exec.Command("tmux", "-S", socketPath, "new-session", "-d", "-s", "mayor", "sleep 60")
+	// Multiple arguments make tmux exec sleep directly, including on build
+	// accounts whose login shell exits immediately.
+	newSession := exec.Command("tmux", "-S", socketPath, "new-session", "-d", "-s", "mayor", "sleep", "60")
 	newSession.Env = env
 	if out, err := newSession.CombinedOutput(); err != nil {
 		t.Fatalf("spawn test tmux server: %v: %s", err, out)
@@ -153,9 +155,9 @@ func spawnGuardTestTmuxServer(t *testing.T, socketRoot string) (string, int) {
 	})
 	pidOut := exec.Command("tmux", "-S", socketPath, "display-message", "-p", "#{pid}")
 	pidOut.Env = env
-	raw, err := pidOut.Output()
+	raw, err := pidOut.CombinedOutput()
 	if err != nil {
-		t.Fatalf("read test tmux server pid: %v", err)
+		t.Fatalf("read test tmux server pid: %v: %s", err, raw)
 	}
 	pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
 	if err != nil || pid <= 0 {

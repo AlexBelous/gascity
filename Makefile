@@ -28,11 +28,12 @@ INSTALL_DIR := $(BIN_DIR)
 # these variables are the single source of truth.
 VERSION    := $(shell tag=$$(git describe --tags --exact-match 2>/dev/null || true); if [ -n "$$tag" ]; then printf '%s' "$$tag" | sed 's/^v//'; else echo "dev"; fi)
 COMMIT     := $(shell git rev-parse --short HEAD 2>/dev/null || echo "unknown")
+OBSERVER_COMMIT := $(shell git rev-parse HEAD 2>/dev/null || echo "unknown")
 DIRTY      := $(shell test -n "$$(git status --porcelain 2>/dev/null)" && echo "-dirty" || true)
 BUILD_TIME := $(shell git show -s --format=%cI HEAD 2>/dev/null || echo unknown)
 
 LDFLAGS := -X main.version=$(VERSION) \
-           -X main.commit=$(COMMIT)$(DIRTY) \
+           -X main.commit=$(COMMIT)$(DIRTY) -X main.observerBuildRevision=$(OBSERVER_COMMIT)$(DIRTY) \
            -X main.date=$(BUILD_TIME)
 
 unique_words = $(if $1,$(firstword $1) $(call unique_words,$(filter-out $(firstword $1),$1)))
@@ -879,7 +880,7 @@ test-acceptance-all: test-acceptance test-bd-cli-contract test-acceptance-b test
 
 ## test-integration: integration-tagged suites as bazel.yml's integration lanes run them (bazel test --config=integration)
 test-integration: bazel-tmpdir
-	$(BAZEL_TEST) --config=integration //test:integration_packages //test/integration:integration_test
+	$(BAZEL_TEST) --config=integration //test:integration_packages //test/integration:integration_test //internal/runtime/procobserver:procobserver_test
 
 ## test-integration-go: run all tests including integration (tmux, etc.) with plain go test
 test-integration-go:

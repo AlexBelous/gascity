@@ -45,7 +45,7 @@ func TestMakePrimaryTargetsRunBazel(t *testing.T) {
 		"check":            fakeMakeBazel + " test  --keep_going //...",
 		"check-docs":       fakeMakeBazel + " test  --keep_going //test/docsync:docsync_test",
 		"test-acceptance":  fakeMakeBazel + " test  --keep_going --config=acceptance //test/acceptance:acceptance_test",
-		"test-integration": fakeMakeBazel + " test  --keep_going --config=integration //test:integration_packages //test/integration:integration_test",
+		"test-integration": fakeMakeBazel + " test  --keep_going --config=integration //test:integration_packages //test/integration:integration_test //internal/runtime/procobserver:procobserver_test",
 	} {
 		for _, env := range [][]string{nil, {"GITHUB_ACTIONS=true"}} {
 			t.Run(target+strings.Join(env, ","), func(t *testing.T) {

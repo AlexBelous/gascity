@@ -264,7 +264,7 @@ var multiLaneCommands = map[string]string{
 	"acceptance":           "test --config=ci --config=acceptance --keep_going //test/acceptance:acceptance_test //test/acceptance:acceptance_solo_tests",
 	"integration":          "test --config=ci --config=integration --keep_going //test/integration:integration_test",
 	"integration-packages": "test --config=ci --config=integration-packages --keep_going //test:integration_packages",
-	"integration-smoke":    "test --config=ci --config=integration --keep_going //test/integration:integration_smoke_test",
+	"integration-smoke":    "test --config=ci --config=integration --keep_going //test/integration:integration_smoke_test //internal/runtime/procobserver:procobserver_test",
 	"split-strict":         "test --config=ci --keep_going //cmd/gc:gc_split_strict_test //internal/api:api_split_strict_test",
 }
 

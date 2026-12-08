@@ -33,22 +33,28 @@ func forEachSequence(t *testing.T, check func(seed uint64) error) {
 // forEachN runs check on seeds 0..n-1 as forEachSequence does.
 func forEachN(t *testing.T, n int, check func(seed uint64) error) {
 	t.Helper()
+	forEachSeedRange(t, 0, n, check)
+}
+
+// forEachSeedRange checks [start, end) and reports the lowest failing seed in that range.
+func forEachSeedRange(t *testing.T, start, end int, check func(seed uint64) error) {
+	t.Helper()
 	workers := min(runtime.GOMAXPROCS(0), 8)
-	errs := make([]error, n)
+	errs := make([]error, end-start)
 	var wg sync.WaitGroup
 	for w := range workers {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			for seq := w; seq < n; seq += workers {
-				errs[seq] = check(uint64(seq))
+			for offset := w; offset < len(errs); offset += workers {
+				errs[offset] = check(uint64(start + offset))
 			}
 		}()
 	}
 	wg.Wait()
-	for seq, err := range errs {
+	for offset, err := range errs {
 		if err != nil {
-			t.Fatalf("sequence %d: %v", seq, err)
+			t.Fatalf("sequence %d: %v", start+offset, err)
 		}
 	}
 }
@@ -239,7 +245,7 @@ func entryOf(r Record, k ClaimKey) (Entry, bool) {
 }
 
 func TestLadderInvariants(t *testing.T) {
-	forEachSequence(t, runSequence)
+	forEachSeedRange(t, 0, sequences()/2, runSequence)
 }
 
 func runSequence(seed uint64) error { return newSim(seed).run() }

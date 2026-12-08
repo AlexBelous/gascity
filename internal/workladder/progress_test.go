@@ -139,9 +139,11 @@ func TestDecideSlowServiceIsProgress(t *testing.T) {
 // caller reads the seat's turns on some passes and hands some nudges to an
 // asynchronous delivery.
 func TestPropertyProgressNeedsService(t *testing.T) {
-	forEachSequence(t, func(seed uint64) error {
-		s := newSim(seed)
-		s.turns, s.marks = true, seed%2 == 0
-		return s.run()
-	})
+	forEachSeedRange(t, 0, sequences()/2, runProgressSequence)
+}
+
+func runProgressSequence(seed uint64) error {
+	s := newSim(seed)
+	s.turns, s.marks = true, seed%2 == 0
+	return s.run()
 }

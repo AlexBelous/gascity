@@ -215,6 +215,13 @@ func TestSettleNotice(t *testing.T) {
 	})
 }
 
+// Keep the upper seed half at this declaration position so rules_go assigns
+// it a different shard from the lower half and the other long simulations.
+func TestPropertyNoNudgeWhileMarkedUpperSeeds(t *testing.T) {
+	end := sequences()
+	forEachSeedRange(t, end/2, end, runNoNudgeWhileMarkedSequence)
+}
+
 func TestLadderCodecRoundTripsTheNoticeMark(t *testing.T) {
 	at := t0.Add(123456789 * time.Nanosecond)
 	r := Record{V: 1, Gen: 3, Entries: []Entry{
@@ -259,11 +266,13 @@ func TestDecodeLadderRefusesABadNoticeMark(t *testing.T) {
 // observation; the sequence property (TestLadderInvariants) runs with
 // random marks and their settles.
 func TestPropertyNoNudgeWhileMarked(t *testing.T) {
-	forEachSequence(t, func(seed uint64) error {
-		s := newSim(seed)
-		s.marks = true
-		return s.run()
-	})
+	forEachSeedRange(t, 0, sequences()/2, runNoNudgeWhileMarkedSequence)
+}
+
+func runNoNudgeWhileMarkedSequence(seed uint64) error {
+	s := newSim(seed)
+	s.marks = true
+	return s.run()
 }
 
 // A release that finds its claim started begins a new episode at the instant

@@ -1,3 +1,5 @@
+load(":go_action_memory_test.bzl", "go_action_memory_test")
+
 # Starlark helpers for the repo's BUILD files (go_variant_test.bzl, go_test_run.bzl,
 # pnpm_lock.bzl) and the scripts they run.
 
@@ -11,3 +13,10 @@ exports_files([
     "openapi_base_spec.bzl",
     "pnpm_lock_in_sync_test.py",
 ])
+
+go_action_memory_test(
+    name = "go_action_memory_test",
+    size = "small",
+    tags = ["hermetic"],
+    target_under_test = "//scripts/cipolicy:cipolicy",
+)

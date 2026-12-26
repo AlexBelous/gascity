@@ -36,7 +36,9 @@ for formatter in gofumpt goimports; do
 	bin="$gofumpt"
 	[ "$formatter" = goimports ] && bin="$goimports"
 	# -l prints one whole line per file, so parallel batches do not interleave.
-	if ! unformatted="$(xargs -0 -n 64 -P "$jobs" "$bin" -l <"$files")"; then
+	# Pack the platform argument budget so goimports reuses its import index
+	# across the files in each batch.
+	if ! unformatted="$(xargs -0 -P "$jobs" "$bin" -l <"$files")"; then
 		status=1
 		echo "check-go-format: $formatter failed (see errors above)" >&2
 	fi

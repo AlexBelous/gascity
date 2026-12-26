@@ -219,6 +219,7 @@ becoming more useful as models improve — it becomes LESS useful instead.
 
 ## Code conventions
 
+- Drain store work before retiring suspended scopes.
 - Unit tests next to code: `config.go` → `config_test.go`
 - `t.TempDir()` for filesystem tests
 - Integration tests use `//go:build integration`
@@ -250,11 +251,13 @@ becoming more useful as models improve — it becomes LESS useful instead.
 
 ## Build and test
 
-**Bazel is the build and test system, and `bazel test` is authoritative:**
-it is what CI gates on (`.github/workflows/bazel.yml`). Agents run tests
-only with `bazel test`, also while iterating on one package. Do not run
-`go test`: it skips nogo lint/vet, formatting, generated-artifact and policy
-targets, and a green `go test` is not evidence a change passes CI.
+**Bazel is authoritative for build/test.** Agents use only `bazel test`,
+even for one package; CI: `.github/workflows/bazel.yml`. `go test` skips
+nogo lint/vet, formatting, generated-artifact and policy gates; its pass
+is not CI evidence.
+
+Go compile/nogo use `.bazelrc`'s soft per-process `GOMEMLIMIT=4GiB`
+via rules_go; cap job memory separately.
 
 | Tier | Command (`make` alias) |
 |---|---|

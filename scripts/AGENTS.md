@@ -67,6 +67,13 @@ through `run_suite`, never `exec`: a 141 (SIGPIPE) fails the push with a
 named error, because it says a writer hit a closed pipe, not whether the
 tests passed (`TestPrePushSuiteFailsClosedOnSIGPIPE`).
 
+## Review formula runner coverage stays canonical
+
+The fork-local Review Formulas matrix derives each case from `.bazelrc`'s
+`integration-review-formulas` selector, which must match `formula_tests` in
+`test-integration-shard`. Keep all cases, distinct failure artifacts and the
+required aggregate result. Other execution modes keep their single run.
+
 ## The tmux test inventory is derived, never counted
 
 The `internal/runtime/tmux` integration inventory is `scripts/runtime-tmux-tests.manifest`

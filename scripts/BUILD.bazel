@@ -280,3 +280,11 @@ filegroup(
     ),
     visibility = ["//visibility:public"],
 )
+
+# Check formatter batching without running Go tools or reading the host's caches.
+sh_test(
+    name = "check_go_format_batching_test",
+    srcs = ["check-go-format-batching-test.sh"],
+    args = ["$(rootpath :check-go-format.sh)"],
+    data = [":check-go-format.sh"],
+)

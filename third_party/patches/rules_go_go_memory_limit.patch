@@ -1,0 +1,15 @@
+--- a/go/private/context.bzl
++++ b/go/private/context.bzl
+@@ -722,6 +722,12 @@
+         cc_toolchain_files = depset()
+         cgo_tools = None
+ 
++    # Go actions have explicit environments: --action_env alone is not used.
++    # Forward only the declared memory budget, never the client environment.
++    memory_limit = ctx.configuration.default_shell_env.get("GOMEMLIMIT")
++    if memory_limit:
++        env["GOMEMLIMIT"] = memory_limit
++
+     if importpath == None:
+         importpath = getattr(attr, "importpath", "")
+     if ":" in importpath:

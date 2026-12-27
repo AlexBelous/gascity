@@ -514,6 +514,16 @@ func buildDoctorChecks(cityPath string, cfg *config.City, cfgErr error, opts bui
 			registerCityStoreCheck(newDanglingBlockingEdgesCheck(cfg, cityPath, storeFactory))
 			registerCityStoreCheck(newHoldLabelRoutedToCheck(cfg, cityPath, storeFactory))
 			registerCityStoreCheck(newPoolIdleRoutedWorkCheck(cfg, cityPath, storeFactory))
+			registerCityStoreCheck(newUnreachableRoutedWorkCheck(cfg, cityPath, func(path string, q beads.ListQuery) ([]beads.Bead, error) {
+				store, err := storeFactory(path)
+				if err != nil {
+					return nil, fmt.Errorf("opening bead store: %w", err)
+				}
+				return listUnreachableRoutedWork(q, store.List,
+					func(ids []string) (map[string][]beads.Dep, error) { return doctorDepsFor(store, ids) },
+					func(ids []string) (map[string]beads.Bead, error) { return beads.GetMany(store, ids) },
+				)
+			}))
 			registerCityStoreCheck(newV2DemandMigrationsCheck(cfg, cityPath, storeFactory))
 			registerCityStoreCheck(newV2SessionMigrationCheck(cfg, cityPath))
 			registerCityStoreCheck(newExecRuntimeIdentityCheck(cfg, cityPath, sessionSP, sessionSPErr))

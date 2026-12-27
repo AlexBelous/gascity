@@ -28,23 +28,21 @@ go_test(
         "ratelimit_test.go",
         "table_test.go",
         "testenv_import_test.go",
+        "workladder_seed_ranges_test.go",
     ],
     data = glob(
         ["**"],
         exclude = ["BUILD.bazel"],
     ),
     embed = [":workladder"],
-    # The property sims in heavy_tests.txt are CPU-bound: each runs 10 to
-    # 110 s on a typical worker, and a loaded worker stretches one up to about
-    # 2.5x (the slowest seen, 269 s). rules_go gives test i of the declaration
-    # order to shard i % shard_count. Six shards put two or three sims in one
-    # shard, and two of those shards timed out at 300 s (ga-9yad1bw0). The
-    # sims sit at positions 38, 43, 44, 45, 46, 48 and 49, all different mod 9,
-    # so nine shards give each a shard of its own and the slowest sim is the
-    # floor of the split. A test added or removed ahead of them shifts those
-    # positions: scripts/workladder_shards_test.go fails when two share a shard
-    # and prints the counts that keep them apart.
-    shard_count = 9,
+    # The property simulations in heavy_tests.txt are CPU-bound. Six shards
+    # put multiple simulations in one shard and timed out (ga-9yad1bw0).
+    # Two full seed ranges also reached 300 s on their own (fork issue #417).
+    # rules_go gives test i in declaration order to shard i % shard_count.
+    # Ten heavy tests occupy distinct shards with this source order.
+    # The guard in scripts/workladder_shards_test.go catches changes that
+    # place two heavy tests in the same shard.
+    shard_count = 12,
     deps = ["//internal/testenv"],
 )
 

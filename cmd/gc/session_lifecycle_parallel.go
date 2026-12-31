@@ -6000,8 +6000,8 @@ func executePlannedStartsTraced(
 				}
 				admittedCtx, allowed, reason := sessionpkg.AdmitCapacityStart(ctx, cityPath, candidate.logicalTemplate(cfg), candidate.info.ID, clk.Now().UTC(), sp, store)
 				if !allowed {
-					if identity != "" {
-						cb.restoreEntrySnapshot(sessFront, candidate.info.ID, identity, cbBefore, cbNow, stderr)
+					if cbRecorded {
+						cb.restoreEntrySnapshot(sessFront, candidate.lease, candidate.info.ID, identity, cbBefore, cbNow, stderr)
 					}
 					drop(reason, nil)
 					continue

@@ -912,7 +912,7 @@ func TestNativeCommandEntryRejectsAnotherSessionsAttempt(t *testing.T) {
 	var sessions []beads.Bead
 	for range 2 {
 		b := nativeTestSession(t, store)
-		ctx, allowed, reason := admitCapacityStartWithHost(context.Background(), city, "worker", b.ID, time.Now(), sp, NewStore(beads.SessionStore{Store: store}), host)
+		ctx, allowed, reason := admitCapacityStartWithHost(context.Background(), city, "worker", b.ID, time.Now(), sp, store, host)
 		if !allowed {
 			t.Fatal(reason)
 		}

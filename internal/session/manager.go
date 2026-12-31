@@ -2087,6 +2087,7 @@ func (m *Manager) CloseDetailed(ctx context.Context, by Actor, id string) (Close
 			}
 			_ = clearRuntimeMCPServersSnapshot(m.cityPath, id)
 			return nil
+		})
 	})
 	return result, err
 }

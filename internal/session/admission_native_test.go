@@ -213,7 +213,29 @@ func admissionTestCity(t *testing.T) string {
 }
 
 func TestNativeConcurrentLastSeatIsAtomic(t *testing.T) {
-	city, c, host, sp, store := nativeTestFixture(t, 2)
+	checkNativeCapacityBoundary(t, 3)
+}
+
+func checkNativeCapacityBoundary(t *testing.T, limit int) {
+	t.Helper()
+	city, _, host, sp, store := nativeTestFixture(t, limit-1)
+	path := filepath.Join(city, "config", "capacity-scheduler-v2.toml")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	setLimit := func(n int) {
+		t.Helper()
+		modified := strings.Replace(string(raw), "max_managed_workers=3", fmt.Sprintf("max_managed_workers=%d", n), 1)
+		if err := os.WriteFile(path, []byte(modified), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setLimit(limit)
+	c, enabled, err := readNativeCapacityConfig(city)
+	if err != nil || !enabled {
+		t.Fatalf("limit %d rejected: %v", limit, err)
+	}
 	sids := []string{}
 	for i := 0; i < 10; i++ {
 		sids = append(sids, nativeTestSession(t, store).ID)
@@ -234,10 +256,29 @@ func TestNativeConcurrentLastSeatIsAtomic(t *testing.T) {
 	for err := range results {
 		if err == nil {
 			allowed++
+		} else if err.Error() != "native capacity full" {
+			t.Fatalf("unexpected denial: %v", err)
 		}
 	}
-	if allowed != 1 || len(readNativeTestLedger(t, city).Seats) != 3 {
+	if allowed != 1 || len(readNativeTestLedger(t, city).Seats) != limit {
 		t.Fatalf("allowed=%d seats=%d", allowed, len(readNativeTestLedger(t, city).Seats))
+	}
+}
+
+func checkNativeConfigOverCeiling(t *testing.T, excessive int) {
+	t.Helper()
+	city, _, _, _, _ := nativeTestFixture(t, 0)
+	path := filepath.Join(city, "config", "capacity-scheduler-v2.toml")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := strings.Replace(string(raw), "max_managed_workers=3", fmt.Sprintf("max_managed_workers=%d", excessive), 1)
+	if err := os.WriteFile(path, []byte(config), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, enabled, err := readNativeCapacityConfig(city); err == nil || enabled {
+		t.Fatalf("accepted configured cap %d", excessive)
 	}
 }
 

@@ -24,6 +24,11 @@ one. Reconcile them in the same change:
 New session behavior needs at least one scenario row in `REQUIREMENTS.md` with
 evidence from tests, source, an issue, or a commit.
 
+The native managed-worker limit is three in normal builds. Only the Linux
+stand profile built with `gc_contabo_421_k6` allows six under the same seat
+ledger and resource checks (gascity-kb#421). Legacy snapshot admission stays
+at three in either build.
+
 ## Boundaries
 
 - Use `ProjectLifecycle` and lifecycle helper APIs for read-side decisions.

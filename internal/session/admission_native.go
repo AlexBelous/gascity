@@ -84,7 +84,7 @@ func readNativeCapacityConfig(city string) (nativeCapacityConfig, bool, error) {
 		if _, err := toml.Decode(string(data), &c); err != nil {
 			return c, false, fmt.Errorf("native capacity scope invalid")
 		}
-		if c.Limits.Cap < 1 || c.Limits.Cap > 3 || len(c.Queue.Exact) == 0 || len(c.Queue.Prefixes) != 0 {
+		if c.Limits.Cap < 1 || c.Limits.Cap > nativeManagedWorkerCeiling || len(c.Queue.Exact) == 0 || len(c.Queue.Prefixes) != 0 {
 			return c, false, fmt.Errorf("native capacity scope invalid")
 		}
 		for _, x := range []float64{c.Thresholds.MemoryGiB, c.Thresholds.MemoryPSI, c.Thresholds.IOPSI} {
